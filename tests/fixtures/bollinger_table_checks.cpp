@@ -1,8 +1,10 @@
 // Development-only fixture. The entire production indicator is compiled above this file.
 void Reset()
 {
-    Flush(); objects.clear(); commands.clear(); live_handles.clear(); temporary_globals.clear(); reject_claims=false;
+    Data.Close(); Flush(); objects.clear(); commands.clear(); live_handles.clear(); handle_info.clear(); temporary_globals.clear(); reject_claims=false;
     reject_commands=false; drop_next_write=false; drop_all_writes=false; fail_create=false;
+    use_plot_values=false; middle_ready=true; empty_middle=false; nan_middle=false; intrabar_change=false;
+    fail_ma_timeframe=-1; partial_buffer=-1; ma_calls=0;
     fail_bands=false; fail_timer=false; fail_plot=false; fail_buffer_bind=-1;
     calculated=-1; failed_copy_index=-1; connected=true; rates_ready=true;
     synchronized=true; rollover=false; partial_rates=-1; timer_running=false;
@@ -72,12 +74,14 @@ void CheckSignals()
     assert(BollingerSignal(102,101,103,102)==BB_ABOVE);
     assert(BollingerSignal(100,101,99,100)==BB_BELOW);
     assert(BollingerSignal(.99999,1,1.00001,1)==BB_GOLDEN_CROSS);
+    assert(BollingerSignal(100,100,100+1e-14,100)==BB_EQUAL);
+    assert(BollingerSignal(100,100,100+1e-10,100)==BB_GOLDEN_CROSS);
 }
 void CheckLiveTable()
 {
     Reset(); assert(Start()==INIT_SUCCEEDED);
-    assert(SelectedCount==4 && bands_calls==1 && live_handles.size()==1 && timer_running);
-    assert(rates_calls==4 && last_rates_count==21);
+    assert(SelectedCount==4 && bands_calls==1 && ma_calls==3 && live_handles.size()==4 && timer_running);
+    assert(rates_calls==8 && last_rates_count==2);
     assert(ObjectGetString(0,Prefix+"Title",OBJPROP_TEXT)=="BB");
     assert(ObjectGetInteger(0,Prefix+"Background",OBJPROP_YSIZE)==156);
     assert(ObjectFind(0,Prefix+"Value0")==-1 && ObjectFind(0,Prefix+"Value8")==-1);
@@ -99,7 +103,7 @@ void CheckLiveTable()
     // Validate snapshot rejection for rollover, partial data, NaN and disconnected terminal.
     string cached=LastValidText[2]; datetime updated=LastValidTime[2];
     rollover=true; Tick(); assert(!RowFresh[2] && LastValidTime[2]==updated);
-    rollover=false; partial_rates=20; Tick(); assert(!RowFresh[2]);
+    rollover=false; partial_rates=1; Tick(); assert(!RowFresh[2]);
     partial_rates=-1; synchronized=false; Tick(); assert(!RowFresh[2]);
     synchronized=true; histories[PERIOD_M15].back().close=std::nan("");
     Tick(); assert(!RowFresh[2] && LastValidText[2]==cached);
@@ -122,20 +126,22 @@ void CheckLiveTable()
 }
 void CheckPrices()
 {
-    Reset(); assert(Start()==INIT_SUCCEEDED);
-    for(auto &entry:histories) for(auto &bar:entry.second)
-    { bar.open=10; bar.high=16; bar.low=8; bar.close=14; }
-    const double expected[]={14,10,16,8,12,38.0/3,13};
+    const double expected[]={0,14,10,16,8,12,38.0/3,13};
     for(int mode=PRICE_CLOSE;mode<=PRICE_WEIGHTED;++mode)
     {
-        InpAppliedPrice=mode; Tick();
+        Reset(); InpAppliedPrice=mode;
+        for(auto &entry:histories) for(auto &bar:entry.second)
+        { bar.open=10; bar.high=16; bar.low=8; bar.close=14; }
+        assert(Start()==INIT_SUCCEEDED);
         assert(std::abs(StringToDouble(LastValidText[2])-expected[mode])<0.000006);
+        assert(std::abs(StringToDouble(LastValidText[3])-expected[mode])<0.000006);
+        Stop(REASON_REMOVE);
     }
-    InpAppliedPrice=PRICE_CLOSE;
+    Reset(); assert(Start()==INIT_SUCCEEDED);
     for(double price:{0.1,1.0,14.0,100.0})
     {
         for(auto &entry:histories) for(auto &bar:entry.second) bar.close=price;
-        Tick(); assert(Tint()==clrSilver); // no false cross for a flat series
+        Tick(); assert(Tint()==clrSilver);
     }
     Stop(REASON_REMOVE);
 }
@@ -247,7 +253,7 @@ void CheckSelectionAndFailures()
     assert(OnInit()==INIT_SUCCEEDED && SelectedCount==0 && !timer_running && objects.empty());
     Tick(); assert(rates_calls==0); Stop(REASON_REMOVE);
     Reset(); InpShowM1=true; InpShowM15=false; InpShowM30=false; InpShowH1=false; InpShowH4=false; InpShowMN1=true;
-    assert(Start()==INIT_SUCCEEDED && SelectedCount==2 && rates_calls==2);
+    assert(Start()==INIT_SUCCEEDED && SelectedCount==2 && rates_calls==4 && ma_calls==2);
     assert(ObjectGetInteger(0,Prefix+"Background",OBJPROP_YSIZE)==108);
     assert(ObjectFind(0,Prefix+"Value2")==-1 && ObjectFind(0,Prefix+"Value8")>=0);
     Stop(REASON_REMOVE);
@@ -264,6 +270,7 @@ void CheckSelectionAndFailures()
         if(failure==4 || failure==6)
         {
             assert(OnInit()==INIT_SUCCEEDED); // GUI failures cannot disable line buffers
+            use_plot_values=true;
             assert(Calculate(40,0)==40 && MiddleBuffer[39]==chart_values[0][39]);
             int messages_before=log_messages;
             Tick(); Tick();
@@ -346,9 +353,61 @@ void CheckNonblockingHandoffAndAudit()
     assert(objects.empty() && temporary_globals.empty() && delete_all_calls==0);
     std::puts("Performance contracts passed: zero graphical reads in init/ordinary refresh, zero graphical calls in TF deinit.");
 }
+void CheckNativeMiddleHandles()
+{
+    Reset(); assert(OnInit()==INIT_SUCCEEDED && ma_calls==0 && live_handles.size()==1);
+    Tick(); assert(ma_calls==3 && live_handles.size()==4);
+    for(const auto &entry:handle_info)
+    {
+        const auto &info=entry.second;
+        assert(info.period==20 && info.price==PRICE_CLOSE);
+        assert(info.bands== (info.timeframe==PERIOD_M15));
+    }
+    int attempts=ma_calls, reads=rates_calls;
+    Tick(1); assert(ma_calls==attempts && rates_calls-reads==8 && last_rates_count==2);
+    auto old=live_handles;
+    Stop(REASON_CHARTCHANGE); assert(live_handles.empty() && released==4);
+    _Period=PERIOD_M30;
+    assert(OnInit()==INIT_SUCCEEDED && ma_calls==attempts);
+    Tick(); assert(ma_calls==attempts+3 && live_handles.size()==4);
+    for(const auto &entry:handle_info)
+        assert(entry.second.bands== (entry.second.timeframe==PERIOD_M30));
+    for(int handle:old) assert(!live_handles.count(handle));
+    Stop(REASON_REMOVE); assert(released==8 && live_handles.empty());
+    Reset(); _Period=PERIOD_M5;
+    assert(Start()==INIT_SUCCEEDED && ma_calls==4 && live_handles.size()==5);
+    Stop(REASON_REMOVE); assert(released==5);
+    Reset(); fail_ma_timeframe=PERIOD_H4;
+    assert(Start()==INIT_SUCCEEDED && Display(5)=="Loading..." && Display(2)=="100.10000");
+    assert(ma_calls==3 && live_handles.size()==3);
+    attempts=ma_calls; Tick(4); assert(ma_calls==attempts);
+    fail_ma_timeframe=-1; Tick(1);
+    assert(ma_calls==attempts+1 && Display(5)=="100.10000");
+    Stop(REASON_REMOVE); assert(live_handles.empty());
+}
+void CheckNativeReadFailures()
+{
+    Reset(); assert(Start()==INIT_SUCCEEDED);
+    string value=LastValidText[2]; datetime saved=LastValidTime[2];
+    for(int failure=0;failure<5;++failure)
+    {
+        if(failure==0) middle_ready=false;
+        if(failure==1) partial_buffer=1;
+        if(failure==2) empty_middle=true;
+        if(failure==3) nan_middle=true;
+        if(failure==4) intrabar_change=true;
+        Tick();
+        assert(!RowFresh[2] && LastValidText[2]==value && LastValidTime[2]==saved);
+        middle_ready=true; partial_buffer=-1; empty_middle=false; nan_middle=false; intrabar_change=false;
+    }
+    Tick(1); assert(RowFresh[2] && LastValidTime[2]>saved && LastValidText[2]=="100.10050");
+    calculated=0; Tick(); assert(!RowFresh[2]);
+    calculated=-1; Tick(); assert(RowFresh[2]);
+    Stop(REASON_REMOVE);
+}
 void CheckPlotBuffers()
 {
-    Reset(); assert(OnInit()==INIT_SUCCEEDED);
+    Reset(); use_plot_values=true; assert(OnInit()==INIT_SUCCEEDED);
     assert(Calculate(40,0)==40);
     assert(copy_counts==std::vector<int>({40,40,40}));
     for(int i=0;i<40;++i) assert(MiddleBuffer[i]==chart_values[0][i]);
@@ -373,6 +432,6 @@ int main()
     CheckSignals(); CheckLiveTable(); CheckPrices(); CheckQueuedCommands();
     CheckReload(); CheckCandidatesAndValidation(); CheckMultipleInstances();
     CheckSelectionAndFailures(); CheckPlotBuffers(); CheckLightInitAndDeferredLayout();
-    CheckNonblockingHandoffAndAudit();
-    std::puts("BollingerTable full-source lifecycle, async objects, snapshot/SMA, cache and buffer checks passed.");
+    CheckNonblockingHandoffAndAudit(); CheckNativeMiddleHandles(); CheckNativeReadFailures();
+    std::puts("BollingerTable full-source native-handle, lifecycle, async objects, consistency, cache and buffer checks passed.");
 }

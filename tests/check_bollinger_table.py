@@ -27,9 +27,11 @@ def main():
     if not compiler:
         raise SystemExit('C++17 compiler required.')
     indicator = ROOT / 'Indicators/BollingerTable/BollingerTable.mq5'
-    header = indicator.with_name('BollingerSignal.mqh')
     checks = ROOT / 'tests/fixtures/bollinger_table_checks.cpp'
-    code = SHIM + '\n' + header.read_text() + '\n' + adapt(indicator.read_text()) + '\n' + checks.read_text()
+    def expand(path):
+        return re.sub(r'^#include "([^"\n]+)"$',
+                      lambda m: expand(path.parent / m[1]), path.read_text(), flags=re.M)
+    code = SHIM + '\n' + adapt(expand(indicator)) + '\n' + checks.read_text()
     with tempfile.TemporaryDirectory(prefix='bollinger-checks-') as folder:
         cpp = Path(folder) / 'checks.cpp'
         binary = Path(folder) / 'checks'

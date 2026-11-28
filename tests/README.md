@@ -27,10 +27,17 @@ OnInit, CreateTable, OnCalculate, OnTimer and OnDeinit. Its queued object model
 separates command acceptance from execution and can drop accepted writes.
 Checks cover init failure cleanup, full/incremental/reset plot-buffer copies,
 partial copy rejection, all seven applied prices, flat-series numerical stability,
-one-snapshot table SMA/signals, default/custom/empty TF selection, stale markers
+native middle/Close consistency, default/custom/empty TF selection, stale markers
 and timestamps, connection/data recovery, missing/wrong-type object repair,
 cache/schema validation, invalid-candidate scanning and multiple instances.
-No table BB handles are used; one native chart handle is acquired per init.
+Version 2.00 uses one native chart iBands handle and lazily creates iMA MODE_SMA
+handles for selected non-chart timeframes. The chart TF borrows its BB middle.
+Full-source tests expand all sibling headers without substituting production functions.
+Native-handle tests cover all applied prices, creation retry, reuse/ownership,
+release exactly once, warm-up, invalid/partial buffers, observable intrabar changes
+across rates/buffer copies and machine-level equality. The fake terminal supplies
+native calculation outputs; numerical agreement with real iMA/iBands remains a
+Windows check. Historical regression coverage includes:
 Version 1.07 regressions defer table creation to the timer, preserve working plot
 buffers through GUI failures, verify queued layout changes on a later timer,
 and bound synchronous object calls in init/handoff/steady refresh. A fixture with

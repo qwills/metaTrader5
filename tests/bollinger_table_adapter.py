@@ -20,7 +20,7 @@ using ENUM_OBJECT_PROPERTY_INTEGER=int;
 using ENUM_OBJECT=int;
 using ENUM_TIMEFRAMES=int;
 enum {
- PRICE_CLOSE, PRICE_OPEN, PRICE_HIGH, PRICE_LOW, PRICE_MEDIAN, PRICE_TYPICAL, PRICE_WEIGHTED,
+ MODE_SMA=0, PRICE_CLOSE=1, PRICE_OPEN, PRICE_HIGH, PRICE_LOW, PRICE_MEDIAN, PRICE_TYPICAL, PRICE_WEIGHTED,
  PERIOD_M1=101, PERIOD_M5, PERIOD_M15, PERIOD_M30, PERIOD_H1, PERIOD_H4, PERIOD_D1, PERIOD_W1, PERIOD_MN1,
  OBJ_LABEL=201, OBJ_RECTANGLE_LABEL,
  OBJPROP_TYPE=301, OBJPROP_TEXT, OBJPROP_COLOR, OBJPROP_TOOLTIP, OBJPROP_FONT,
@@ -193,28 +193,93 @@ int CopyRates(const string &,int tf,int shift,int count,MqlArray<MqlRates> &out)
  out.data.assign(history.end()-count,history.end());
  return partial_rates>=0 ? partial_rates : count;
 }
+template<size_t N> int CopyRates(const string &symbol,int tf,int shift,int count,MqlRates (&out)[N]) {
+ assert(count==static_cast<int>(N));
+ MqlArray<MqlRates> temporary;
+ int copied=CopyRates(symbol,tf,shift,count,temporary);
+ if(copied==count) std::copy(temporary.data.begin(),temporary.data.end(),std::begin(out));
+ return copied;
+}
+struct HandleInfo { bool bands; int timeframe, period, price; double deviation; };
+std::map<int,HandleInfo> handle_info;
 std::set<int> live_handles;
-int next_handle=10, bands_calls=0, released=0;
+int next_handle=10, bands_calls=0, ma_calls=0, released=0;
 bool fail_bands=false, fail_timer=false, timer_running=false, fail_plot=false;
+bool use_plot_values=false, middle_ready=true, empty_middle=false, nan_middle=false, intrabar_change=false;
+int fail_ma_timeframe=-1, partial_buffer=-1;
 int fail_buffer_bind=-1, calculated=-1, failed_copy_index=-1;
 std::vector<double> chart_values[3];
 std::vector<int> copy_counts;
 MqlArray<double> *bound_buffers[3]={};
-int iBands(const string &,int,int,int,double,int) {
- ++bands_calls; if(fail_bands) return INVALID_HANDLE;
- int handle=++next_handle; live_handles.insert(handle); return handle;
+int iBands(const string &,int tf,int period,int shift,double deviation,int price) {
+ assert(shift==0); ++bands_calls; if(fail_bands) return INVALID_HANDLE;
+ int handle=++next_handle; live_handles.insert(handle);
+ handle_info[handle]={true,tf,period,price,deviation}; return handle;
 }
-void IndicatorRelease(int handle) { assert(live_handles.erase(handle)==1); ++released; }
+int iMA(const string &,int tf,int period,int shift,int method,int price) {
+ assert(shift==0 && method==MODE_SMA); ++ma_calls;
+ if(tf==fail_ma_timeframe) return INVALID_HANDLE;
+ int handle=++next_handle; live_handles.insert(handle);
+ handle_info[handle]={false,tf,period,price,0}; return handle;
+}
+void IndicatorRelease(int handle) { assert(live_handles.erase(handle)==1); handle_info.erase(handle); ++released; }
 int BarsCalculated(int handle) {
  assert(live_handles.count(handle));
- return calculated<0 ? static_cast<int>(chart_values[0].size()) : calculated;
+ if(calculated>=0) return calculated;
+ const auto &info=handle_info.at(handle);
+ return static_cast<int>(info.bands && use_plot_values ? chart_values[0].size() : histories[info.timeframe].size());
+}
+long double NativePrice(const MqlRates &bar,int price) {
+ switch(price) {
+  case PRICE_OPEN: return bar.open;
+  case PRICE_HIGH: return bar.high;
+  case PRICE_LOW: return bar.low;
+  case PRICE_MEDIAN: return (static_cast<long double>(bar.high)+bar.low)/2;
+  case PRICE_TYPICAL: return (static_cast<long double>(bar.high)+bar.low+bar.close)/3;
+  case PRICE_WEIGHTED: return (static_cast<long double>(bar.high)+bar.low+2*bar.close)/4;
+  default: return bar.close;
+ }
+}
+std::vector<double> NativeValues(const HandleInfo &handle,int index) {
+ const auto &bars=histories[handle.timeframe];
+ std::vector<double> out(bars.size(),EMPTY_VALUE);
+ for(int i=handle.period-1;i<static_cast<int>(bars.size());++i) {
+  long double sum=0;
+  for(int j=0;j<handle.period;++j) sum+=NativePrice(bars[i-j],handle.price);
+  long double mean=sum/handle.period, variance=0;
+  for(int j=0;j<handle.period;++j) {
+   long double diff=NativePrice(bars[i-j],handle.price)-mean;
+   variance+=diff*diff;
+  }
+  long double distance=handle.deviation*std::sqrt(variance/handle.period);
+  out[i]=static_cast<double>(index==1 ? mean+distance : index==2 ? mean-distance : mean);
+ }
+ return out;
 }
 int CopyBuffer(int handle,int index,int shift,int count,MqlArray<double> &out) {
  assert(live_handles.count(handle) && shift==0); copy_counts.push_back(count);
- if(index==failed_copy_index) return -1;
- auto &values=chart_values[index];
+ const auto info=handle_info.at(handle);
+ assert(info.bands || index==0);
+ if(index==failed_copy_index || (count==2 && !middle_ready)) return -1;
+ if(intrabar_change && count==2) {
+  auto &bar=histories[info.timeframe].back(); bar.close+=0.01; ++bar.tick_volume;
+ }
+ std::vector<double> values=info.bands && use_plot_values ? chart_values[index] : NativeValues(info,index);
  if(count>static_cast<int>(values.size())) return -1;
- out.data.assign(values.end()-count,values.end()); return count;
+ out.data.assign(values.end()-count,values.end());
+ if(count==2) {
+  if(empty_middle) out.data[1]=EMPTY_VALUE;
+  if(nan_middle) out.data[1]=std::nan("");
+  if(partial_buffer>=0) return partial_buffer;
+ }
+ return count;
+}
+template<size_t N> int CopyBuffer(int handle,int index,int shift,int count,double (&out)[N]) {
+ assert(count==static_cast<int>(N));
+ MqlArray<double> temporary;
+ int copied=CopyBuffer(handle,index,shift,count,temporary);
+ if(copied==count) std::copy(temporary.data.begin(),temporary.data.end(),std::begin(out));
+ return copied;
 }
 bool SetIndexBuffer(int index,MqlArray<double> &buffer,int) {
  if(index==fail_buffer_bind) return false;
