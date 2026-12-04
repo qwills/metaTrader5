@@ -1,6 +1,8 @@
-# ExeMyCalc 1.03
+# ExeMyCalc 1.04
 
 ExeMyCalc is a MetaTrader 5 expert advisor based on `myCalc`. It keeps the same chart-based risk calculator workflow, but submits explicit BUY or SELL market orders immediately instead of placing pending limit orders.
+
+Version 1.04 restores the horizontal-line helper used to create the BUY and SELL SL/TP lines.
 
 ## Behavior
 

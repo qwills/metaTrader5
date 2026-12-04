@@ -5,7 +5,7 @@
 //+------------------------------------------------------------------+
 #property copyright "will_santoso"
 #property link      "https://www.mql5.com"
-#property version   "1.03"
+#property version   "1.04"
 
 #include <Controls\Dialog.mqh>
 #include <Controls\Button.mqh>
@@ -802,3 +802,31 @@ bool CMMDialog::PlaceMarketOrder(const MMInputs &inputs, const ENUM_ORDER_TYPE o
       Alert(result);
    return true;
 }
+
+bool HLineCreate(const long            chart_ID = 0,      // chart's ID
+                 const string          name = "HLine",    // line name
+                 double                price = 0,         // line price
+                 const color           clr = clrRed,      // line color
+                 const ENUM_LINE_STYLE style = STYLE_SOLID, // line style
+                 const int             width = 1,         // line width
+                 const bool            selection = true,  // highlight to move
+                 const long            z_order = 0)       // priority for mouse click
+{
+   string OBJNAME = MMLineName(name);
+
+   ResetLastError();
+   if(!ObjectCreate(chart_ID, OBJNAME, OBJ_HLINE, 0, 0, price))
+   {
+      Print(__FUNCTION__,
+            ": failed to create a horizontal line! Error code = ", GetLastError());
+      return false;
+   }
+   ObjectSetInteger(chart_ID, OBJNAME, OBJPROP_COLOR, clr);
+   ObjectSetInteger(chart_ID, OBJNAME, OBJPROP_STYLE, style);
+   ObjectSetInteger(chart_ID, OBJNAME, OBJPROP_WIDTH, width);
+   ObjectSetInteger(chart_ID, OBJNAME, OBJPROP_BACK, true);
+   ObjectSetInteger(chart_ID, OBJNAME, OBJPROP_SELECTABLE, selection);
+   ObjectSetInteger(chart_ID, OBJNAME, OBJPROP_SELECTED, selection);
+   return true;
+}
+//+------------------------------------------------------------------+
