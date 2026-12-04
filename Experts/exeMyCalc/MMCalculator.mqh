@@ -6,6 +6,47 @@
 
 #include "MMTypes.mqh"
 
+double MMReadNumber(string text, const bool empty_is_zero = false)
+{
+   StringTrimLeft(text);
+   StringTrimRight(text);
+   if(StringLen(text) == 0) return empty_is_zero ? 0.0 : EMPTY_VALUE;
+   bool decimal = false, digit = false;
+   for(int i = 0; i < StringLen(text); i++)
+   {
+      ushort c = StringGetCharacter(text, i);
+      if(c >= '0' && c <= '9') { digit = true; continue; }
+      if(c == '.' && !decimal) { decimal = true; continue; }
+      return EMPTY_VALUE;
+   }
+   if(!digit) return EMPTY_VALUE;
+   double value = StringToDouble(text);
+   return MathIsValidNumber(value) ? value : EMPTY_VALUE;
+}
+
+bool MMValidRisk(const double risk)
+{
+   return MathIsValidNumber(risk) && risk > 0.0 && risk <= 100.0;
+}
+
+bool MMValidQuote(const MqlTick &tick)
+{
+   return tick.time > 0 && MathIsValidNumber(tick.bid) && MathIsValidNumber(tick.ask)
+          && tick.bid > 0.0 && tick.ask >= tick.bid;
+}
+
+bool MMValidDistance(const double distance, const double minimum)
+{
+   return MathIsValidNumber(distance) && distance > 0.0
+          && distance + _Point * 0.000001 >= minimum;
+}
+
+string MMPointsText(const double entry, const double price)
+{
+   if(entry <= 0.0 || price <= 0.0 || _Point <= 0.0) return "-";
+   return DoubleToString(MathAbs(entry - price) / _Point, 0) + " pt";
+}
+
 int MMVolumeDigits(const double volume_step)
 {
    int digits = 0;
@@ -44,7 +85,7 @@ double MMNormalizePrice(const double price)
 {
    double tick_size = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
 
-   if(price <= 0.0)
+   if(!MathIsValidNumber(price) || price <= 0.0 || price == EMPTY_VALUE)
       return 0.0;
 
    if(tick_size > 0.0)
@@ -143,7 +184,7 @@ string MMRewardRiskText(const double entry, const double buy_sl, const double se
 bool MMTPFromRewardRisk(const double entry, const double sl, const double rr, double &tp)
 {
    double risk = MathAbs(entry - sl);
-   if(rr <= 0.0 || risk <= 0.0)
+   if(!MathIsValidNumber(rr) || rr == EMPTY_VALUE || rr <= 0.0 || risk <= 0.0)
       return false;
 
    tp = entry + risk * rr;

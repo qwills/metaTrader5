@@ -1,4 +1,4 @@
-# ExeMyCalc 1.02
+# ExeMyCalc 1.03
 
 ExeMyCalc is a MetaTrader 5 expert advisor based on `myCalc`. It keeps the same chart-based risk calculator workflow, but submits explicit BUY or SELL market orders immediately instead of placing pending limit orders.
 
@@ -9,13 +9,14 @@ ExeMyCalc is a MetaTrader 5 expert advisor based on `myCalc`. It keeps the same 
 - Risk label, percentage input and amount are centered together in a shared top row.
 - BUY and SELL have separate group boxes with thin grey borders and transparent titles.
 - Each group aligns SL, TP, RR and LOT vertically, with its execution button at the bottom.
-- RESET remains centered below both groups. The panel is more compact (620 x 380).
+- RESET remains centered below both groups. The panel measures 620 x 400, with the last trade result below Reset.
 - The panel shows separate buy and sell lot sizes from account balance, risk percent, current market price, and the matching SL line.
-- Each side has an editable RR value above LOT. It defaults to `0.0`.
+- The SL and TP inputs show distance from the current entry in broker points. One point is the symbol's `_Point` value. Empty or zero TP shows a dash.
+- LOT, live RR and distances refresh once a second while the panel is expanded. The editable RR field remains available for setting a target.
 - Editing RR recalculates that side's TP and moves the matching TP line.
 - Editing or dragging SL/TP recalculates that side's RR.
 - The centered `RESET` button restores risk, SL, TP, RR, and chart lines to current-market defaults.
-- Default SL values use the broker minimum stop distance from current Bid/Ask.
+- Default SL values use the broker minimum stop/freeze distance from current Bid/Ask. When both limits are zero, the default is one tick away.
 - Clicking `BUY` submits a market buy using `BuySL` and `BuyTP`.
 - Clicking `SELL` submits a market sell using `SellSL` and `SellTP`.
 - Before sending, the EA refreshes entry to the live market price:
@@ -24,7 +25,7 @@ ExeMyCalc is a MetaTrader 5 expert advisor based on `myCalc`. It keeps the same 
 
 There is no confirmation step. Button clicks send orders immediately.
 
-The EA normalizes price and volume to the symbol settings and validates broker stop/freeze distance constraints before order submission.
+The EA normalizes price and volume to the symbol settings and validates broker stop/freeze distance constraints before order submission. Risk must be above 0% and at most 100%. A malformed price blocks a market order. The panel and Experts log report the broker return code.
 
 ## Inputs
 

@@ -5,7 +5,7 @@
 //+------------------------------------------------------------------+
 #property copyright "will_santoso"
 #property link      "https://www.mql5.com"
-#property version   "1.02"
+#property version   "1.03"
 
 #include <Controls\Dialog.mqh>
 #include <Controls\Button.mqh>
@@ -24,12 +24,14 @@ class CMMDialog : public CAppDialog
 private:
    CTrade m_ct;
    double m_inpRiskPct;
-   double m_riskUSD;
+   bool m_preview_changed;
    double m_defRiskPct;
 
    // Decorative frames are registered before the interactive controls.
    CPanel m_BuyFrame[5], m_SellFrame[5];
    CLabel m_BuyGroupTitle, m_SellGroupTitle;
+   CLabel m_BuySLPoints, m_BuyTPPoints, m_SellSLPoints, m_SellTPPoints;
+   CLabel m_BuyLiveRR, m_SellLiveRR, m_OrderStatus;
 
    //Button
    CButton m_buyButton;
@@ -73,6 +75,8 @@ public:
    //--- chart event handler
    virtual bool OnEvent(const int id, const long &lparam, const double &dparam, const string &sparam);
 
+   void RefreshPreview();
+
 protected:
    bool CreateGroup(CPanel &frame[], const long chart, const string name, const int subwin,
                     const int left, const int top, const int width, const int bottom);
@@ -80,7 +84,7 @@ protected:
                         const int x1, const int y1, const int x2, const int y2);
    bool CreateInputRow(CLabel &label, CEdit &edit, const long chart, const string name,
                        const int subwin, const string caption, const string value,
-                       const int left, const int top, const int width);
+                       const int left, const int top, const int width, CLabel &detail);
    bool              CreateButton(CButton &cbutt,
                                   const long chart,
                                   const string name,
@@ -112,14 +116,13 @@ protected:
                                  const int y2);
 
    MMInputs ReadInputs();
-   bool UpdateRiskUSD();
    bool SyncEditFromLine(const string line_name);
    bool SyncLineFromEdit(const string edit_name);
    bool UpdateInfoLabels();
-   bool UpdateBuyLotLabel(const MMInputs &inputs);
-   bool UpdateSellLotLabel(const MMInputs &inputs);
-   bool UpdateBuyRRLabel(const MMInputs &inputs);
-   bool UpdateSellRRLabel(const MMInputs &inputs);
+   bool UpdatePreview(const bool sync_rr);
+   bool UpdateSidePreview(const MMInputs &inputs, const double entry, const double exit_quote,
+                          const double minimum, const bool buy, const bool sync_rr);
+   bool SetDisplayText(const string name, const string text);
    bool ApplyBuyRRToTP();
    bool ApplySellRRToTP();
    bool ResetPanel();
@@ -145,7 +148,7 @@ CMMDialog::CMMDialog()
 {
    m_defRiskPct = 0.0;
    m_inpRiskPct = 0.0;
-   m_riskUSD = 0.0;
+   m_preview_changed = false;
 }
 
 //+------------------------------------------------------------------+
@@ -156,7 +159,7 @@ CMMDialog::CMMDialog(const double &inpRiskPct)
 //--- set user input
    m_defRiskPct = inpRiskPct;
    m_inpRiskPct = m_defRiskPct;
-   m_riskUSD = m_inpRiskPct / 100 * AccountInfoDouble(ACCOUNT_BALANCE);
+   m_preview_changed = false;
 }
 //+------------------------------------------------------------------+
 //|                                                                  |
@@ -204,24 +207,25 @@ bool CMMDialog::Create(const long chart, const string name, const int subwin, co
    int riskAmountX = riskEditX + riskEditWidth + riskAmountGap;
    if(!CreateLabel(m_RiskLabel, chart, "Risk", subwin, "Risk %", riskX, 16, riskX + riskLabelWidth, 40)
       || !CreateEdit(m_RiskEdit, chart, "Risk", subwin, DoubleToString(m_inpRiskPct, 2), riskEditX, 12, riskEditX + riskEditWidth, 40, false)
-      || !CreateLabel(m_RiskUSDLabel, chart, "RiskUSD", subwin, StringFormat("$ %.2f", m_riskUSD), riskAmountX, 16, riskAmountX + riskAmountWidth, 40))
+      || !CreateLabel(m_RiskUSDLabel, chart, "RiskUSD", subwin, "-", riskAmountX, 16, riskAmountX + riskAmountWidth, 40))
       return false;
 
-   if(!CreateInputRow(m_BuySLLabel, m_BuySLEdit, chart, "BuySL", subwin, "SL", DoubleToString(DefaultBuySL(bid), Digits()), buyX, 84, groupWidth)
-      || !CreateInputRow(m_BuyTPLabel, m_BuyTPEdit, chart, "BuyTP", subwin, "TP", "0.0", buyX, 120, groupWidth)
-      || !CreateInputRow(m_BuyRRLabel, m_BuyRREdit, chart, "BuyRR", subwin, "RR", "0.0", buyX, 156, groupWidth)
+   if(!CreateInputRow(m_BuySLLabel, m_BuySLEdit, chart, "BuySL", subwin, "SL", DoubleToString(DefaultBuySL(bid), Digits()), buyX, 84, groupWidth, m_BuySLPoints)
+      || !CreateInputRow(m_BuyTPLabel, m_BuyTPEdit, chart, "BuyTP", subwin, "TP", "0.0", buyX, 120, groupWidth, m_BuyTPPoints)
+      || !CreateInputRow(m_BuyRRLabel, m_BuyRREdit, chart, "BuyRR", subwin, "RR", "0.0", buyX, 156, groupWidth, m_BuyLiveRR)
       || !CreateLabel(m_BuyLotLabel, chart, "BuyLot", subwin, "LOT", buyX + 14, 196, buyX + 64, 220)
       || !CreateLabel(m_BuyLotValueLabel, chart, "BuyLotValue", subwin, "-", buyX + 70, 196, buyX + groupWidth - 14, 220)
       || !CreateButton(m_buyButton, chart, "buy", subwin, "BUY", buyX + 14, 232, buyX + groupWidth - 14, 264))
       return false;
 
-   if(!CreateInputRow(m_SellSLLabel, m_SellSLEdit, chart, "SellSL", subwin, "SL", DoubleToString(DefaultSellSL(ask), Digits()), sellX, 84, groupWidth)
-      || !CreateInputRow(m_SellTPLabel, m_SellTPEdit, chart, "SellTP", subwin, "TP", "0.0", sellX, 120, groupWidth)
-      || !CreateInputRow(m_SellRRLabel, m_SellRREdit, chart, "SellRR", subwin, "RR", "0.0", sellX, 156, groupWidth)
+   if(!CreateInputRow(m_SellSLLabel, m_SellSLEdit, chart, "SellSL", subwin, "SL", DoubleToString(DefaultSellSL(ask), Digits()), sellX, 84, groupWidth, m_SellSLPoints)
+      || !CreateInputRow(m_SellTPLabel, m_SellTPEdit, chart, "SellTP", subwin, "TP", "0.0", sellX, 120, groupWidth, m_SellTPPoints)
+      || !CreateInputRow(m_SellRRLabel, m_SellRREdit, chart, "SellRR", subwin, "RR", "0.0", sellX, 156, groupWidth, m_SellLiveRR)
       || !CreateLabel(m_SellLotLabel, chart, "SellLot", subwin, "LOT", sellX + 14, 196, sellX + 64, 220)
       || !CreateLabel(m_SellLotValueLabel, chart, "SellLotValue", subwin, "-", sellX + 70, 196, sellX + groupWidth - 14, 220)
       || !CreateButton(m_sellButton, chart, "sell", subwin, "SELL", sellX + 14, 232, sellX + groupWidth - 14, 264)
-      || !CreateButton(m_resetButton, chart, "reset", subwin, "RESET", resetX, 296, resetX + BUTTON_WIDTH, 328))
+      || !CreateButton(m_resetButton, chart, "reset", subwin, "RESET", resetX, 296, resetX + BUTTON_WIDTH, 328)
+      || !CreateLabel(m_OrderStatus, chart, "OrderStatus", subwin, "", 14, 334, clientRight - 14, 356))
       return false;
 
    return UpdateInfoLabels();
@@ -247,100 +251,33 @@ bool CMMDialog::CreateGroupEdge(CPanel &edge, const long chart, const string nam
 }
 bool CMMDialog::CreateInputRow(CLabel &label, CEdit &edit, const long chart, const string name,
                                const int subwin, const string caption, const string value,
-                               const int left, const int top, const int width)
+                               const int left, const int top, const int width, CLabel &detail)
 {
+   int detail_x = left + width - 98;
    return CreateLabel(label, chart, name, subwin, caption, left + 14, top + 4, left + 64, top + 28)
-          && CreateEdit(edit, chart, name, subwin, value, left + 70, top, left + width - 14, top + 28, false);
+          && CreateEdit(edit, chart, name, subwin, value, left + 70, top, detail_x - 8, top + 28, false)
+          && CreateLabel(detail, chart, name + "Detail", subwin, "-", detail_x, top + 4, left + width - 14, top + 28);
 }
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
 bool CMMDialog::OnEvent(const int id, const long &lparam, const double &dparam, const string &sparam)
 {
-   if(id == CHARTEVENT_OBJECT_DRAG && StringFind(sparam, ".Line") != -1)
+   if(id == CHARTEVENT_OBJECT_DRAG
+      && (sparam == MMLineName("BuySL") || sparam == MMLineName("BuyTP")
+          || sparam == MMLineName("SellSL") || sparam == MMLineName("SellTP")))
+      return SyncEditFromLine(sparam) && UpdateInfoLabels();
+
+   if(id == CHARTEVENT_OBJECT_ENDEDIT)
    {
-      if(!SyncEditFromLine(sparam))
-         return false;
-      MMInputs inputs = ReadInputs();
-      if(sparam == MMLineName("BuySL"))
-      {
-         if(!UpdateBuyLotLabel(inputs))
-            return false;
-         if(!UpdateBuyRRLabel(inputs))
-            return false;
-      }
-      else if(sparam == MMLineName("BuyTP"))
-      {
-         if(!UpdateBuyRRLabel(inputs))
-            return false;
-      }
-      else if(sparam == MMLineName("SellSL"))
-      {
-         if(!UpdateSellLotLabel(inputs))
-            return false;
-         if(!UpdateSellRRLabel(inputs))
-            return false;
-      }
-      else if(sparam == MMLineName("SellTP"))
-      {
-         if(!UpdateSellRRLabel(inputs))
-            return false;
-      }
-      return true;
+      if(sparam == MMEditName("Risk")) return UpdatePreview(false);
+      if(sparam == MMEditName("BuyRR")) return ApplyBuyRRToTP() && UpdatePreview(false);
+      if(sparam == MMEditName("SellRR")) return ApplySellRRToTP() && UpdatePreview(false);
+      if(sparam == MMEditName("BuySL") || sparam == MMEditName("BuyTP")
+         || sparam == MMEditName("SellSL") || sparam == MMEditName("SellTP"))
+         return SyncLineFromEdit(sparam) && UpdateInfoLabels();
    }
-   else if(id == CHARTEVENT_OBJECT_ENDEDIT)
-   {
-      ResetLastError();
-      if(sparam == MMEditName("Risk"))
-      {
-         if(!UpdateRiskUSD())
-            return false;
-         if(!UpdateInfoLabels())
-            return false;
-      }
-      else if(sparam == MMEditName("BuyRR"))
-      {
-         if(!ApplyBuyRRToTP())
-            return false;
-      }
-      else if(sparam == MMEditName("SellRR"))
-      {
-         if(!ApplySellRRToTP())
-            return false;
-      }
-      else if(StringFind(sparam, ".Edit") != -1)
-      {
-         if(!SyncLineFromEdit(sparam))
-            return false;
-         MMInputs inputs = ReadInputs();
-         if(sparam == MMEditName("BuySL"))
-         {
-            if(!UpdateBuyLotLabel(inputs))
-               return false;
-            if(!UpdateBuyRRLabel(inputs))
-               return false;
-         }
-         else if(sparam == MMEditName("BuyTP"))
-         {
-            if(!UpdateBuyRRLabel(inputs))
-               return false;
-         }
-         else if(sparam == MMEditName("SellSL"))
-         {
-            if(!UpdateSellLotLabel(inputs))
-               return false;
-            if(!UpdateSellRRLabel(inputs))
-               return false;
-         }
-         else if(sparam == MMEditName("SellTP"))
-         {
-            if(!UpdateSellRRLabel(inputs))
-               return false;
-         }
-      }
-      return true;
-   }
-   else if(id == ON_CLICK + CHARTEVENT_CUSTOM && StringFind(sparam, ".Button") != -1)
+   if(id == ON_CLICK + CHARTEVENT_CUSTOM && StringFind(sparam, ".Button") != -1)
    {
       if(sparam == MMButtonName("buy"))
       {
@@ -399,7 +336,7 @@ bool CMMDialog::CreateEdit(CEdit &cedit,
                            const int x2,
                            const int y2,
                            bool readonly,
-                           ENUM_ALIGN_MODE txtAlign = ALIGN_CENTER)
+                           ENUM_ALIGN_MODE txtAlign)
 {
    if(!cedit.Create(chart, MMEditName(name), subwin, x1, y1, x2, y2))
       return(false);
@@ -442,33 +379,14 @@ bool CMMDialog::CreateLabel(CLabel &clabel,
 MMInputs CMMDialog::ReadInputs()
 {
    MMInputs inputs;
-   inputs.risk_pct = StringToDouble(ObjectGetString(0, MMEditName("Risk"), OBJPROP_TEXT));
-   inputs.buy_sl = StringToDouble(ObjectGetString(0, MMEditName("BuySL"), OBJPROP_TEXT));
-   inputs.buy_tp = StringToDouble(ObjectGetString(0, MMEditName("BuyTP"), OBJPROP_TEXT));
-   inputs.buy_rr = StringToDouble(ObjectGetString(0, MMEditName("BuyRR"), OBJPROP_TEXT));
-   inputs.sell_sl = StringToDouble(ObjectGetString(0, MMEditName("SellSL"), OBJPROP_TEXT));
-   inputs.sell_tp = StringToDouble(ObjectGetString(0, MMEditName("SellTP"), OBJPROP_TEXT));
-   inputs.sell_rr = StringToDouble(ObjectGetString(0, MMEditName("SellRR"), OBJPROP_TEXT));
+   inputs.risk_pct = MMReadNumber(ObjectGetString(0, MMEditName("Risk"), OBJPROP_TEXT));
+   inputs.buy_sl = MMReadNumber(ObjectGetString(0, MMEditName("BuySL"), OBJPROP_TEXT));
+   inputs.buy_tp = MMReadNumber(ObjectGetString(0, MMEditName("BuyTP"), OBJPROP_TEXT), true);
+   inputs.buy_rr = MMReadNumber(ObjectGetString(0, MMEditName("BuyRR"), OBJPROP_TEXT));
+   inputs.sell_sl = MMReadNumber(ObjectGetString(0, MMEditName("SellSL"), OBJPROP_TEXT));
+   inputs.sell_tp = MMReadNumber(ObjectGetString(0, MMEditName("SellTP"), OBJPROP_TEXT), true);
+   inputs.sell_rr = MMReadNumber(ObjectGetString(0, MMEditName("SellRR"), OBJPROP_TEXT));
    return inputs;
-}
-
-//+------------------------------------------------------------------+
-//|                                                                  |
-//+------------------------------------------------------------------+
-bool CMMDialog::UpdateRiskUSD()
-{
-   m_inpRiskPct = StringToDouble(ObjectGetString(0, MMEditName("Risk"), OBJPROP_TEXT));
-   m_riskUSD = m_inpRiskPct / 100 * AccountInfoDouble(ACCOUNT_BALANCE);
-
-   ResetLastError();
-   if(!ObjectSetString(0, MMLabelName("RiskUSD"), OBJPROP_TEXT, StringFormat("$ %.2f", m_riskUSD)))
-   {
-      Print(__FUNCTION__,
-            ": failed to change the text! Error code = ", GetLastError());
-      return false;
-   }
-
-   return true;
 }
 
 //+------------------------------------------------------------------+
@@ -498,8 +416,11 @@ bool CMMDialog::SyncLineFromEdit(const string edit_name)
    string line_name = edit_name;
    StringReplace(line_name, ".Edit", ".Line");
 
+   bool is_tp = edit_name == MMEditName("BuyTP") || edit_name == MMEditName("SellTP");
+   double price = MMReadNumber(ObjectGetString(0, edit_name, OBJPROP_TEXT), is_tp);
+   if(price == EMPTY_VALUE || (!is_tp && price <= 0.0)) return true;
    ResetLastError();
-   if(!ObjectSetDouble(0, line_name, OBJPROP_PRICE, StringToDouble(ObjectGetString(0, edit_name, OBJPROP_TEXT))))
+   if(!ObjectSetDouble(0, line_name, OBJPROP_PRICE, price))
    {
       Print(__FUNCTION__,
             ": failed to change the text! Error code = ", GetLastError());
@@ -512,122 +433,78 @@ bool CMMDialog::SyncLineFromEdit(const string edit_name)
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
+bool CMMDialog::SetDisplayText(const string name, const string text)
+{
+   if(ObjectGetString(0, name, OBJPROP_TEXT) == text) return true;
+   if(!ObjectSetString(0, name, OBJPROP_TEXT, text)) return false;
+   m_preview_changed = true;
+   return true;
+}
+
+void CMMDialog::RefreshPreview()
+{
+   if(m_minimized) return;
+   m_preview_changed = false;
+   UpdatePreview(false);
+   if(m_preview_changed) ChartRedraw();
+}
+
 bool CMMDialog::UpdateInfoLabels()
 {
+   return UpdatePreview(true);
+}
+
+bool CMMDialog::UpdatePreview(const bool sync_rr)
+{
    MMInputs inputs = ReadInputs();
-
-   if(!UpdateBuyLotLabel(inputs))
-      return false;
-   if(!UpdateSellLotLabel(inputs))
-      return false;
-   if(!UpdateBuyRRLabel(inputs))
-      return false;
-   if(!UpdateSellRRLabel(inputs))
-      return false;
-
-   return true;
+   MqlTick tick = {};
+   bool have_quote = SymbolInfoTick(_Symbol, tick) && MMValidQuote(tick);
+   double ask = have_quote ? MMNormalizePrice(tick.ask) : 0.0;
+   double bid = have_quote ? MMNormalizePrice(tick.bid) : 0.0;
+   double minimum = MMMinimumStopsDistance();
+   bool buy_ok = UpdateSidePreview(inputs, ask, bid, minimum, true, sync_rr);
+   bool sell_ok = UpdateSidePreview(inputs, bid, ask, minimum, false, sync_rr);
+   string amount = MMValidRisk(inputs.risk_pct)
+                   ? DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE) * (inputs.risk_pct / 100.0), 2)
+                     + " " + AccountInfoString(ACCOUNT_CURRENCY)
+                   : "-";
+   return SetDisplayText(MMLabelName("RiskUSD"), amount) && buy_ok && sell_ok;
 }
 
-//+------------------------------------------------------------------+
-//|                                                                  |
-//+------------------------------------------------------------------+
-bool CMMDialog::UpdateBuyLotLabel(const MMInputs &inputs)
+bool CMMDialog::UpdateSidePreview(const MMInputs &inputs, const double entry, const double exit_quote,
+                                  const double minimum, const bool buy, const bool sync_rr)
 {
-   double ask = MMNormalizePrice(SymbolInfoDouble(_Symbol, SYMBOL_ASK));
-   double bid = MMNormalizePrice(SymbolInfoDouble(_Symbol, SYMBOL_BID));
-   string lot_text = "-";
-
-   if(inputs.buy_sl > 0.0 && inputs.buy_sl < bid)
-      lot_text = MMLotText(ask, inputs.buy_sl, inputs.risk_pct);
-
-   ResetLastError();
-   if(!ObjectSetString(0, MMLabelName("BuyLotValue"), OBJPROP_TEXT, lot_text))
-   {
-      Print(__FUNCTION__,
-            ": failed to change the text! Error code = ", GetLastError());
-      return false;
-   }
-
-   return true;
+   string side = buy ? "Buy" : "Sell";
+   double sl = MMNormalizePrice(buy ? inputs.buy_sl : inputs.sell_sl);
+   double tp = MMNormalizePrice(buy ? inputs.buy_tp : inputs.sell_tp);
+   double stop_distance = buy ? exit_quote - sl : sl - exit_quote;
+   double tp_distance = buy ? tp - exit_quote : exit_quote - tp;
+   bool valid_sl = entry > 0.0 && sl > 0.0 && MMValidDistance(stop_distance, minimum);
+   bool valid_tp = entry > 0.0 && tp > 0.0 && (buy ? tp > entry : tp < entry)
+                   && MMValidDistance(tp_distance, minimum);
+   string lot = valid_sl && MMValidRisk(inputs.risk_pct) ? MMLotText(entry, sl, inputs.risk_pct) : "-";
+   string rr = valid_sl && valid_tp ? MMRewardRiskText(entry, sl, tp) : "-";
+   bool ok = SetDisplayText(MMLabelName(side + "SLDetail"), MMPointsText(entry, sl))
+             && SetDisplayText(MMLabelName(side + "TPDetail"), MMPointsText(entry, tp))
+             && SetDisplayText(MMLabelName(side + "RRDetail"), rr == "-" ? rr : "Live " + rr)
+             && SetDisplayText(MMLabelName(side + "LotValue"), lot);
+   if(sync_rr)
+      ok = SetDisplayText(MMEditName(side + "RR"), rr == "-" ? "0.0" : rr) && ok;
+   return ok;
 }
 
-//+------------------------------------------------------------------+
-//|                                                                  |
-//+------------------------------------------------------------------+
-bool CMMDialog::UpdateSellLotLabel(const MMInputs &inputs)
-{
-   double bid = MMNormalizePrice(SymbolInfoDouble(_Symbol, SYMBOL_BID));
-   double ask = MMNormalizePrice(SymbolInfoDouble(_Symbol, SYMBOL_ASK));
-   string lot_text = "-";
-
-   if(inputs.sell_sl > ask)
-      lot_text = MMLotText(bid, inputs.sell_sl, inputs.risk_pct);
-
-   ResetLastError();
-   if(!ObjectSetString(0, MMLabelName("SellLotValue"), OBJPROP_TEXT, lot_text))
-   {
-      Print(__FUNCTION__,
-            ": failed to change the text! Error code = ", GetLastError());
-      return false;
-   }
-
-   return true;
-}
-
-//+------------------------------------------------------------------+
-//|                                                                  |
-//+------------------------------------------------------------------+
-bool CMMDialog::UpdateBuyRRLabel(const MMInputs &inputs)
-{
-   double ask = MMNormalizePrice(SymbolInfoDouble(_Symbol, SYMBOL_ASK));
-   string rr_text = MMRewardRiskText(ask, inputs.buy_sl, inputs.buy_tp);
-   if(rr_text == "-")
-      rr_text = "0.0";
-
-   ResetLastError();
-   if(!ObjectSetString(0, MMEditName("BuyRR"), OBJPROP_TEXT, rr_text))
-   {
-      Print(__FUNCTION__,
-            ": failed to change the text! Error code = ", GetLastError());
-      return false;
-   }
-
-   return true;
-}
-
-//+------------------------------------------------------------------+
-//|                                                                  |
-//+------------------------------------------------------------------+
-bool CMMDialog::UpdateSellRRLabel(const MMInputs &inputs)
-{
-   double bid = MMNormalizePrice(SymbolInfoDouble(_Symbol, SYMBOL_BID));
-   string rr_text = MMRewardRiskText(bid, inputs.sell_sl, inputs.sell_tp);
-   if(rr_text == "-")
-      rr_text = "0.0";
-
-   ResetLastError();
-   if(!ObjectSetString(0, MMEditName("SellRR"), OBJPROP_TEXT, rr_text))
-   {
-      Print(__FUNCTION__,
-            ": failed to change the text! Error code = ", GetLastError());
-      return false;
-   }
-
-   return true;
-}
-
-//+------------------------------------------------------------------+
-//|                                                                  |
-//+------------------------------------------------------------------+
 bool CMMDialog::ApplyBuyRRToTP()
 {
    MMInputs inputs = ReadInputs();
    double ask = MMNormalizePrice(SymbolInfoDouble(_Symbol, SYMBOL_ASK));
    double tp = 0.0;
 
-   if(!MMTPFromRewardRisk(ask, inputs.buy_sl, inputs.buy_rr, tp))
+   if(ask <= 0.0 || !MMValidDistance(ask - inputs.buy_sl, 0.0) || inputs.buy_sl <= 0.0
+      || !MMTPFromRewardRisk(ask, inputs.buy_sl, inputs.buy_rr, tp))
       return true;
 
+   tp = MMNormalizePrice(tp);
+   if(tp <= 0.0) { Alert("RR produces an invalid TP."); return true; }
    string tp_text = DoubleToString(tp, Digits());
 
    ResetLastError();
@@ -658,9 +535,12 @@ bool CMMDialog::ApplySellRRToTP()
    double bid = MMNormalizePrice(SymbolInfoDouble(_Symbol, SYMBOL_BID));
    double tp = 0.0;
 
-   if(!MMTPFromRewardRisk(bid, inputs.sell_sl, inputs.sell_rr, tp))
+   if(bid <= 0.0 || inputs.sell_sl == EMPTY_VALUE || !MMValidDistance(inputs.sell_sl - bid, 0.0)
+      || !MMTPFromRewardRisk(bid, inputs.sell_sl, inputs.sell_rr, tp))
       return true;
 
+   tp = MMNormalizePrice(tp);
+   if(tp <= 0.0) { Alert("RR produces an invalid TP."); return true; }
    string tp_text = DoubleToString(tp, Digits());
 
    ResetLastError();
@@ -693,7 +573,6 @@ bool CMMDialog::ResetPanel()
    double sell_sl = DefaultSellSL(ask);
 
    m_inpRiskPct = m_defRiskPct;
-   m_riskUSD = m_inpRiskPct / 100 * AccountInfoDouble(ACCOUNT_BALANCE);
 
    ResetLastError();
    if(!ObjectSetString(0, MMEditName("Risk"), OBJPROP_TEXT, DoubleToString(m_defRiskPct, 2)))
@@ -702,9 +581,6 @@ bool CMMDialog::ResetPanel()
             ": failed to change the text! Error code = ", GetLastError());
       return false;
    }
-
-   if(!UpdateRiskUSD())
-      return false;
 
    string edit_name[] = {"BuySL", "BuyTP", "BuyRR", "SellSL", "SellTP", "SellRR"};
    string edit_value[] = {
@@ -750,6 +626,7 @@ bool CMMDialog::ResetPanel()
 double CMMDialog::DefaultBuySL(const double entry)
 {
    double distance = MMMinimumStopsDistance();
+   if(distance <= 0.0) distance = MathMax(_Point, SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE));
 
    return MMNormalizePriceDown(entry - distance);
 }
@@ -757,6 +634,7 @@ double CMMDialog::DefaultBuySL(const double entry)
 double CMMDialog::DefaultSellSL(const double entry)
 {
    double distance = MMMinimumStopsDistance();
+   if(distance <= 0.0) distance = MathMax(_Point, SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE));
 
    return MMNormalizePriceUp(entry + distance);
 }
@@ -785,8 +663,8 @@ bool CMMDialog::PrepareMarketOrder(const MMInputs &inputs,
                                    double &tp,
                                    string &error_message)
 {
-   MqlTick tick;
-   if(!SymbolInfoTick(_Symbol, tick))
+   MqlTick tick = {};
+   if(!SymbolInfoTick(_Symbol, tick) || !MMValidQuote(tick))
    {
       error_message = "Cannot read current Bid/Ask for " + _Symbol;
       return false;
@@ -796,7 +674,13 @@ bool CMMDialog::PrepareMarketOrder(const MMInputs &inputs,
    double ask = MMNormalizePrice(tick.ask);
    sl = MMNormalizePrice(requested_type == ORDER_TYPE_BUY ? inputs.buy_sl : inputs.sell_sl);
    tp = (requested_type == ORDER_TYPE_BUY ? inputs.buy_tp : inputs.sell_tp);
-   tp = (tp > 0.0 ? MMNormalizePrice(tp) : 0.0);
+   if(!MathIsValidNumber(tp) || tp == EMPTY_VALUE || tp < 0.0
+      || (tp > 0.0 && MMNormalizePrice(tp) <= 0.0))
+   {
+      error_message = "TP must be a valid price or zero.";
+      return false;
+   }
+   tp = MMNormalizePrice(tp);
 
    if(sl <= 0.0)
    {
@@ -832,12 +716,12 @@ bool CMMDialog::PrepareMarketOrder(const MMInputs &inputs,
          error_message = "BUY MARKET needs TP above Entry.";
          return false;
       }
-      if(min_distance > 0.0 && bid - sl < min_distance)
+      if(!MMValidDistance(bid - sl, min_distance))
       {
          error_message = "BUY MARKET SL is too close to current Bid for this symbol.";
          return false;
       }
-      if(min_distance > 0.0 && tp > 0.0 && tp - bid < min_distance)
+      if(tp > 0.0 && !MMValidDistance(tp - bid, min_distance))
       {
          error_message = "BUY MARKET TP is too close to current Bid for this symbol.";
          return false;
@@ -855,12 +739,12 @@ bool CMMDialog::PrepareMarketOrder(const MMInputs &inputs,
          error_message = "SELL MARKET needs TP below Entry.";
          return false;
       }
-      if(min_distance > 0.0 && sl - ask < min_distance)
+      if(!MMValidDistance(sl - ask, min_distance))
       {
          error_message = "SELL MARKET SL is too close to current Ask for this symbol.";
          return false;
       }
-      if(min_distance > 0.0 && tp > 0.0 && ask - tp < min_distance)
+      if(tp > 0.0 && !MMValidDistance(ask - tp, min_distance))
       {
          error_message = "SELL MARKET TP is too close to current Ask for this symbol.";
          return false;
@@ -875,6 +759,12 @@ bool CMMDialog::PrepareMarketOrder(const MMInputs &inputs,
 //+------------------------------------------------------------------+
 bool CMMDialog::PlaceMarketOrder(const MMInputs &inputs, const ENUM_ORDER_TYPE order_type)
 {
+   SetDisplayText(MMLabelName("OrderStatus"), "");
+   if(!MMValidRisk(inputs.risk_pct))
+   {
+      Alert("Risk must be above 0 and at most 100%.");
+      return true;
+   }
    double entry = 0.0;
    double sl = 0.0;
    double tp = 0.0;
@@ -890,67 +780,25 @@ bool CMMDialog::PlaceMarketOrder(const MMInputs &inputs, const ENUM_ORDER_TYPE o
    string comment = OrderComment(inputs, entry, sl, tp);
    printf("calculated lot: %g", lot_val);
 
-   if(lot_val < SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN))
+   if(!MathIsValidNumber(lot_val) || lot_val <= 0.0 || lot_val < SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN))
    {
       Alert("LOT is not enough");
       return true;
    }
 
    ResetLastError();
-
-   if(order_type == ORDER_TYPE_BUY)
-   {
-      if(!m_ct.Buy(lot_val, NULL, 0.0, sl, tp, comment))
-      {
-         Print(__FUNCTION__,
-               ": failed to send BUY MARKET! LastError = ", GetLastError(),
-               ", retcode = ", m_ct.ResultRetcode(),
-               " (", m_ct.ResultRetcodeDescription(), ")");
-         return false;
-      }
-   }
-   else
-   {
-      if(!m_ct.Sell(lot_val, NULL, 0.0, sl, tp, comment))
-      {
-         Print(__FUNCTION__,
-               ": failed to send SELL MARKET! LastError = ", GetLastError(),
-               ", retcode = ", m_ct.ResultRetcode(),
-               " (", m_ct.ResultRetcodeDescription(), ")");
-         return false;
-      }
-   }
-
+   bool buy = order_type == ORDER_TYPE_BUY;
+   bool sent = buy ? m_ct.Buy(lot_val, _Symbol, entry, sl, tp, comment)
+                   : m_ct.Sell(lot_val, _Symbol, entry, sl, tp, comment);
+   int local_error = GetLastError();
+   uint retcode = m_ct.ResultRetcode();
+   string side = buy ? "BUY" : "SELL";
+   string result = side + (sent ? ": " : " request failed: ") + m_ct.ResultRetcodeDescription() + " (" + IntegerToString((long)retcode) + ")";
+   SetDisplayText(MMLabelName("OrderStatus"), result);
+   ChartRedraw();
+   Print(result, ", deal=", m_ct.ResultDeal(), ", order=", m_ct.ResultOrder(), ", error=", local_error);
+   if(!sent || (retcode != TRADE_RETCODE_DONE && retcode != TRADE_RETCODE_DONE_PARTIAL
+                && retcode != TRADE_RETCODE_PLACED))
+      Alert(result);
    return true;
 }
-
-//+------------------------------------------------------------------+
-//|                                                                  |
-//+------------------------------------------------------------------+
-bool HLineCreate(const long            chart_ID = 0,      // chart's ID
-                 const string          name = "HLine",    // line name
-                 double                price = 0,         // line price
-                 const color           clr = clrRed,      // line color
-                 const ENUM_LINE_STYLE style = STYLE_SOLID, // line style
-                 const int             width = 1,         // line width
-                 const bool            selection = true,  // highlight to move
-                 const long            z_order = 0)       // priority for mouse click
-{
-   string OBJNAME = MMLineName(name);
-
-   ResetLastError();
-   if(!ObjectCreate(chart_ID, OBJNAME, OBJ_HLINE, 0, 0, price))
-   {
-      Print(__FUNCTION__,
-            ": failed to create a horizontal line! Error code = ", GetLastError());
-      return false;
-   }
-   ObjectSetInteger(chart_ID, OBJNAME, OBJPROP_COLOR, clr);
-   ObjectSetInteger(chart_ID, OBJNAME, OBJPROP_STYLE, style);
-   ObjectSetInteger(chart_ID, OBJNAME, OBJPROP_WIDTH, width);
-   ObjectSetInteger(chart_ID, OBJNAME, OBJPROP_BACK, true);
-   ObjectSetInteger(chart_ID, OBJNAME, OBJPROP_SELECTABLE, selection);
-   ObjectSetInteger(chart_ID, OBJNAME, OBJPROP_SELECTED, selection);
-   return true;
-}
-//+------------------------------------------------------------------+

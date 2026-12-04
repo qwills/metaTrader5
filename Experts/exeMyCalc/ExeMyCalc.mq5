@@ -5,7 +5,7 @@
 //+------------------------------------------------------------------+
 #property copyright "will_santoso"
 #property link      ""
-#property version   "1.02"
+#property version   "1.03"
 #include "MMDialog.mqh"
 
 input double risk_pct = 1.0; //Risk in %;
@@ -19,11 +19,12 @@ CMMDialog MMDialog(risk_pct);
 int OnInit()
 {
 //--- create application dialog
-   if(!MMDialog.Create(0, "exeMyCalc", 0, 50, 125, 670, 505))
+   if(!MMDialog.Create(0, "exeMyCalc", 0, 50, 125, 670, 525))
       return(INIT_FAILED);
 
 //--- run application
-   MMDialog.Run();
+   if(!MMDialog.Run() || !EventSetTimer(1))
+      return(INIT_FAILED);
    return(INIT_SUCCEEDED);
 }
 
@@ -32,14 +33,16 @@ int OnInit()
 //+------------------------------------------------------------------+
 void OnDeinit(const int reason)
 {
+   EventKillTimer();
    MMDialog.Destroy(reason);
 }
 
 //+------------------------------------------------------------------+
-//| Expert tick function                                             |
+//| Timer refresh                                                   |
 //+------------------------------------------------------------------+
-void OnTick()
+void OnTimer()
 {
+   MMDialog.RefreshPreview();
 }
 
 //+------------------------------------------------------------------+
