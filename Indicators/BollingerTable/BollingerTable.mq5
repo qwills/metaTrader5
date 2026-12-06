@@ -1,5 +1,5 @@
 #property copyright "will_santoso"
-#property version   "2.00"
+#property version   "2.01"
 #property description "Bollinger Bands with a current-candle multi-timeframe middle-band table."
 #property indicator_chart_window
 #property indicator_buffers 3
@@ -56,6 +56,7 @@ int OnInit()
    LayoutCheckPending = false; LastRepairLog = 0;
    RestorePending = false; RestoreRetry = false; NextAuditTime = 0; ForgetQueuedDisplay();
    ArrayInitialize(LastValidTime, 0);
+   ArrayInitialize(PublishedTime, 0);
    for(int i = 0; i < 9; i++) { LastValidText[i] = ""; RowFresh[i] = false; }
    ConfigureTimeframes();
    TableKey = TableSettingsKey();
@@ -83,7 +84,7 @@ int OnInit()
       // No graphical API, history read or restoration in init.
       if(!EventSetTimer(1)) return InitFailure("timer");
    }
-   PrintFormat("BollingerTable 2.00: initialized (%s, %s, %d table rows)",
+   PrintFormat("BollingerTable 2.01: initialized (%s, %s, %d table rows)",
                _Symbol, EnumToString(_Period), SelectedCount);
    return INIT_SUCCEEDED;
 }

@@ -17,6 +17,7 @@ bool LayoutCheckPending = false;
 datetime LastRepairLog = 0;
 bool RestorePending = false, RestoreRetry = false;
 datetime NextAuditTime = 0;
+datetime PublishedTime[9]; // Timestamp shared by the tooltip and chart checkpoint.
 string QueuedText[9], QueuedTooltip[9], QueuedCache[9];
 color QueuedColor[9];
 bool QueuedColorKnown[9];
@@ -165,7 +166,7 @@ bool ValidSignalColor(const color value)
 string EncodeRow(const int row)
 {
    if(LastValidText[row] == "") return "1|0|0|Loading...";
-   return "1|" + IntegerToString(LastValidTime[row]) + "|" +
+   return "1|" + IntegerToString(PublishedTime[row]) + "|" +
           IntegerToString(LastValidColor[row]) + "|" + LastValidText[row];
 }
 
@@ -233,6 +234,7 @@ bool RestoreTable()
             if(!TimeframeEnabled[i]) continue;
             LastValidText[i] = values[i]; LastValidColor[i] = tints[i];
             LastValidTime[i] = updated[i]; RowFresh[i] = false;
+            PublishedTime[i] = updated[i];
          }
          return true;
       }
@@ -255,7 +257,7 @@ string RowText(const int row)
 string RowTooltip(const int row)
 {
    if(LastValidText[row] == "") return "Waiting for initial data";
-   return "Updated " + TimeToString(LastValidTime[row], TIME_DATE | TIME_SECONDS) +
+   return "Updated " + TimeToString(PublishedTime[row], TIME_DATE | TIME_SECONDS) +
           (RowFresh[row] ? " | Live" : " | Waiting for data (* = cached)");
 }
 
@@ -390,21 +392,29 @@ void RefreshTable()
          SetLease(Prefix, 0);
          TableNeedsRepair = true;
       }
+      else
+         LayoutCheckPending = true;
       ForgetQueuedDisplay();
       NextAuditTime = 0;
    }
    if(Prefix == "") return;
+   datetime now = TimeLocal();
    for(int i = 0; i < 9; i++)
    {
       if(!TimeframeEnabled[i]) continue;
       string text; color tint;
+      bool was_fresh = RowFresh[i];
       RowFresh[i] = ReadTableRow(i, text, tint);
       if(RowFresh[i])
       {
-         LastValidText[i] = text; LastValidColor[i] = tint; LastValidTime[i] = TimeLocal();
+         if(LastValidText[i] != text || LastValidColor[i] != tint ||
+            now < PublishedTime[i] || now - PublishedTime[i] >= 5)
+            PublishedTime[i] = now;
+         LastValidText[i] = text; LastValidColor[i] = tint; LastValidTime[i] = now;
       }
+      else if(was_fresh)
+         PublishedTime[i] = LastValidTime[i];
    }
-   datetime now = TimeLocal();
    bool audit = LayoutCheckPending || TableNeedsRepair || now >= NextAuditTime || now < NextAuditTime - 5;
    bool ready = !audit || TableObjectsReady();
    bool deferred_failure = false;

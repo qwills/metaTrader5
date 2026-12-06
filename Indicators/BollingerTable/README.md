@@ -1,4 +1,4 @@
-# BollingerTable 2.00
+# BollingerTable 2.01
 
 Indikator MT5 dengan tiga garis Bollinger Bands pada chart dan tabel middle BB
 multi-timeframe. Versi 2.00 memisahkan lifecycle, data native, dan tampilan tabel;
@@ -83,7 +83,12 @@ cache 1.08 tetap didukung karena periode/harga/arti nilai middle tidak berubah.
 
 Refresh biasa membandingkan teks/warna dengan cache perintah, sehingga tidak perlu
 getter/find/scan objek. Perubahan dikirim berkelompok; tooltip/cache saja tidak memaksa
-redraw. Audit setiap **5 detik** memeriksa properti aktual dan memulihkan objek hilang,
+redraw. Jika nilai dan warna tetap, timestamp tooltip dan checkpoint diperbarui
+paling sering setiap **5 detik** selama data tersedia. Saat data mulai gagal dibaca,
+tooltip dan checkpoint memakai waktu sukses terakhir. Tanda stale tetap memakai
+waktu sukses terakhir di memori; sesudah reload, usia awal mengikuti checkpoint
+terakhir yang tersimpan. Layout tabel yang dipulihkan diperiksa pada timer pertama.
+Audit setiap **5 detik** memeriksa properti aktual dan memulihkan objek hilang,
 tipe salah atau perintah yang diterima tetapi gagal dieksekusi. Pemulihan ini bisa
 menunggu audit berikutnya. Layout yang baru dibangun diperiksa pada timer selanjutnya.
 Pembersihan memakai `ObjectDelete()` asynchronous untuk nama milik instance, tanpa
@@ -95,7 +100,7 @@ SMA tetap memakai CPU/memori terminal dan handle dibangun kembali saat reload; i
 penyederhanaan kode, bukan jaminan lebih cepat daripada 1.08. Peningkatan performa
 harus dibuktikan lewat pengujian A/B Windows. MT5 tetap boleh melakukan repaint chart.
 
-Experts/Journal mencatat `BollingerTable 2.00: initialized` saat init berhasil.
+Experts/Journal mencatat `BollingerTable 2.01: initialized` saat init berhasil.
 Kegagalan init mencatat tahap dan error terminal. Perbaikan GUI yang belum selesai
 dicatat paling sering sekali setiap 30 detik sambil dicoba ulang.
 

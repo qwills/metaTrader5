@@ -95,7 +95,8 @@ void CheckLiveTable()
     int reads_before=object_reads;
     Tick(); assert(object_reads==reads_before); // no graphical reads on ordinary refresh
     wall_time++;
-    Tick(); assert(redraws==before); // timestamps/tooltips do not force redraw
+    Tick(); assert(redraws==before && object_writes==writes);
+    Tick(4); assert(redraws==before && object_writes==writes+2*SelectedCount);
     histories[PERIOD_M15].back().close=99;
     Tick(); assert(Display()=="99.95000" && Tint()==clrOrange);
     histories[PERIOD_M15].back().close=100;
@@ -187,8 +188,10 @@ void CheckReload()
     rates_ready=true; Tick(); assert(Display()==value);
     // Visual text is not used as numerical state, even if externally tampered.
     SetText(ValueName(),OBJPROP_TEXT,"not-a-number");
+    SetNumber(ValueName(),OBJPROP_XDISTANCE,0);
     Stop(REASON_CHARTCHANGE); assert(Start()==INIT_SUCCEEDED);
     assert(LastValidText[2]==value); Tick(); assert(Display()==value);
+    assert(TableLayoutReady());
     // Changing symbol discards old cache but retains no orphaned table.
     Stop(REASON_CHARTCHANGE); _Symbol="GBPUSD";
     assert(Start()==INIT_SUCCEEDED && Prefix!=prefix);
