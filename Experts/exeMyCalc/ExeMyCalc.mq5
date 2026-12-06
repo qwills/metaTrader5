@@ -5,7 +5,7 @@
 //+------------------------------------------------------------------+
 #property copyright "will_santoso"
 #property link      ""
-#property version   "1.04"
+#property version   "1.05"
 #include "MMDialog.mqh"
 
 input double risk_pct = 1.0; //Risk in %;

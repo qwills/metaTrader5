@@ -1,8 +1,8 @@
-# ExeMyCalc 1.04
+# ExeMyCalc 1.05
 
 ExeMyCalc is a MetaTrader 5 expert advisor based on `myCalc`. It keeps the same chart-based risk calculator workflow, but submits explicit BUY or SELL market orders immediately instead of placing pending limit orders.
 
-Version 1.04 restores the horizontal-line helper used to create the BUY and SELL SL/TP lines.
+Version 1.05 estimates stop-loss risk with OrderCalcProfit, selects the symbol filling policy, and protects existing netting positions.
 
 ## Behavior
 
@@ -15,7 +15,7 @@ Version 1.04 restores the horizontal-line helper used to create the BUY and SELL
 - The panel shows separate buy and sell lot sizes from account balance, risk percent, current market price, and the matching SL line.
 - The SL and TP inputs show distance from the current entry in broker points. One point is the symbol's `_Point` value. Empty or zero TP shows a dash.
 - LOT, live RR and distances refresh once a second while the panel is expanded. The editable RR field remains available for setting a target.
-- Editing RR recalculates that side's TP and moves the matching TP line.
+- Editing RR recalculates that side's TP and moves the matching TP line. Zero clears TP. Invalid edits alert and show the RR for the active TP when it can be calculated.
 - Editing or dragging SL/TP recalculates that side's RR.
 - The centered `RESET` button restores risk, SL, TP, RR, and chart lines to current-market defaults.
 - Default SL values use the broker minimum stop/freeze distance from current Bid/Ask. When both limits are zero, the default is one tick away.
@@ -25,7 +25,7 @@ Version 1.04 restores the horizontal-line helper used to create the BUY and SELL
   - BUY uses current Ask.
   - SELL uses current Bid.
 
-There is no confirmation step. Button clicks send orders immediately.
+There is no confirmation step. Button clicks send orders immediately after validation. On netting accounts the EA blocks orders when the symbol already has an open position.
 
 The EA normalizes price and volume to the symbol settings and validates broker stop/freeze distance constraints before order submission. Risk must be above 0% and at most 100%. A malformed price blocks a market order. The panel and Experts log report the broker return code.
 

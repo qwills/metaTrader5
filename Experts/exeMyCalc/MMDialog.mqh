@@ -123,8 +123,7 @@ protected:
    bool UpdateSidePreview(const MMInputs &inputs, const double entry, const double exit_quote,
                           const double minimum, const bool buy, const bool sync_rr);
    bool SetDisplayText(const string name, const string text);
-   bool ApplyBuyRRToTP();
-   bool ApplySellRRToTP();
+   bool ApplyRRToTP(const bool buy);
    bool ResetPanel();
    double DefaultBuySL(const double entry);
    double DefaultSellSL(const double entry);
@@ -271,8 +270,8 @@ bool CMMDialog::OnEvent(const int id, const long &lparam, const double &dparam, 
    if(id == CHARTEVENT_OBJECT_ENDEDIT)
    {
       if(sparam == MMEditName("Risk")) return UpdatePreview(false);
-      if(sparam == MMEditName("BuyRR")) return ApplyBuyRRToTP() && UpdatePreview(false);
-      if(sparam == MMEditName("SellRR")) return ApplySellRRToTP() && UpdatePreview(false);
+      if(sparam == MMEditName("BuyRR")) return ApplyRRToTP(true) && UpdatePreview(false);
+      if(sparam == MMEditName("SellRR")) return ApplyRRToTP(false) && UpdatePreview(false);
       if(sparam == MMEditName("BuySL") || sparam == MMEditName("BuyTP")
          || sparam == MMEditName("SellSL") || sparam == MMEditName("SellTP"))
          return SyncLineFromEdit(sparam) && UpdateInfoLabels();
@@ -482,7 +481,7 @@ bool CMMDialog::UpdateSidePreview(const MMInputs &inputs, const double entry, co
    bool valid_sl = entry > 0.0 && sl > 0.0 && MMValidDistance(stop_distance, minimum);
    bool valid_tp = entry > 0.0 && tp > 0.0 && (buy ? tp > entry : tp < entry)
                    && MMValidDistance(tp_distance, minimum);
-   string lot = valid_sl && MMValidRisk(inputs.risk_pct) ? MMLotText(entry, sl, inputs.risk_pct) : "-";
+   string lot = valid_sl && MMValidRisk(inputs.risk_pct) ? MMLotText(buy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL, entry, sl, inputs.risk_pct) : "-";
    string rr = valid_sl && valid_tp ? MMRewardRiskText(entry, sl, tp) : "-";
    bool ok = SetDisplayText(MMLabelName(side + "SLDetail"), MMPointsText(entry, sl))
              && SetDisplayText(MMLabelName(side + "TPDetail"), MMPointsText(entry, tp))
@@ -493,77 +492,59 @@ bool CMMDialog::UpdateSidePreview(const MMInputs &inputs, const double entry, co
    return ok;
 }
 
-bool CMMDialog::ApplyBuyRRToTP()
+bool CMMDialog::ApplyRRToTP(const bool buy)
 {
    MMInputs inputs = ReadInputs();
-   double ask = MMNormalizePrice(SymbolInfoDouble(_Symbol, SYMBOL_ASK));
+   string side = buy ? "Buy" : "Sell";
+   double rr = buy ? inputs.buy_rr : inputs.sell_rr;
+   double sl = MMNormalizePrice(buy ? inputs.buy_sl : inputs.sell_sl);
+   double old_tp = MMNormalizePrice(buy ? inputs.buy_tp : inputs.sell_tp);
+   MqlTick tick = {};
+   bool have_quote = SymbolInfoTick(_Symbol, tick) && MMValidQuote(tick);
+   double entry = have_quote ? MMNormalizePrice(buy ? tick.ask : tick.bid) : 0.0;
+   double exit_quote = have_quote ? MMNormalizePrice(buy ? tick.bid : tick.ask) : 0.0;
+   double minimum = MMMinimumStopsDistance();
    double tp = 0.0;
-
-   if(ask <= 0.0 || !MMValidDistance(ask - inputs.buy_sl, 0.0) || inputs.buy_sl <= 0.0
-      || !MMTPFromRewardRisk(ask, inputs.buy_sl, inputs.buy_rr, tp))
-      return true;
-
-   tp = MMNormalizePrice(tp);
-   if(tp <= 0.0) { Alert("RR produces an invalid TP."); return true; }
-   string tp_text = DoubleToString(tp, Digits());
-
-   ResetLastError();
-   if(!ObjectSetString(0, MMEditName("BuyTP"), OBJPROP_TEXT, tp_text))
+   string error = "";
+   if(rr == EMPTY_VALUE)
+      error = "Enter a nonnegative RR. Use zero to remove TP.";
+   else if(rr > 0.0)
    {
-      Print(__FUNCTION__,
-            ": failed to change the text! Error code = ", GetLastError());
-      return false;
+      if(!have_quote || sl <= 0.0 || !MMValidDistance(buy ? exit_quote - sl : sl - exit_quote, minimum)
+         || !MMTPFromRewardRisk(entry, sl, rr, tp))
+         error = "RR needs a current quote and a valid SL.";
+      else
+      {
+         tp = MMNormalizePrice(tp);
+         if(tp <= 0.0 || (buy ? tp <= entry : tp >= entry)
+            || !MMValidDistance(buy ? tp - exit_quote : exit_quote - tp, minimum))
+            error = "RR produces a TP that is invalid or too close to the market.";
+      }
    }
 
-   ResetLastError();
-   if(!ObjectSetDouble(0, MMLineName("BuyTP"), OBJPROP_PRICE, tp))
+   if(error != "")
    {
-      Print(__FUNCTION__,
-            ": failed to change the text! Error code = ", GetLastError());
-      return false;
+      string active_rr = entry > 0.0 && sl > 0.0 && (buy ? sl < entry : sl > entry)
+                         ? MMRewardRiskText(entry, sl, old_tp) : "-";
+      Alert(error);
+      return SetDisplayText(MMEditName(side + "RR"), active_rr == "-" && old_tp <= 0.0 ? "0.0" : active_rr);
    }
 
+   string tp_line = MMLineName(side + "TP");
+   if(!ObjectSetDouble(0, tp_line, OBJPROP_PRICE, tp))
+   {
+      Alert("Cannot update the TP line.");
+      return SetDisplayText(MMEditName(side + "RR"), "-");
+   }
+   if(!SetDisplayText(MMEditName(side + "TP"), DoubleToString(tp, Digits())))
+   {
+      ObjectSetDouble(0, tp_line, OBJPROP_PRICE, old_tp);
+      Alert("Cannot update the TP input.");
+      return SetDisplayText(MMEditName(side + "RR"), "-");
+   }
    return true;
 }
 
-//+------------------------------------------------------------------+
-//|                                                                  |
-//+------------------------------------------------------------------+
-bool CMMDialog::ApplySellRRToTP()
-{
-   MMInputs inputs = ReadInputs();
-   double bid = MMNormalizePrice(SymbolInfoDouble(_Symbol, SYMBOL_BID));
-   double tp = 0.0;
-
-   if(bid <= 0.0 || inputs.sell_sl == EMPTY_VALUE || !MMValidDistance(inputs.sell_sl - bid, 0.0)
-      || !MMTPFromRewardRisk(bid, inputs.sell_sl, inputs.sell_rr, tp))
-      return true;
-
-   tp = MMNormalizePrice(tp);
-   if(tp <= 0.0) { Alert("RR produces an invalid TP."); return true; }
-   string tp_text = DoubleToString(tp, Digits());
-
-   ResetLastError();
-   if(!ObjectSetString(0, MMEditName("SellTP"), OBJPROP_TEXT, tp_text))
-   {
-      Print(__FUNCTION__,
-            ": failed to change the text! Error code = ", GetLastError());
-      return false;
-   }
-
-   ResetLastError();
-   if(!ObjectSetDouble(0, MMLineName("SellTP"), OBJPROP_PRICE, tp))
-   {
-      Print(__FUNCTION__,
-            ": failed to change the text! Error code = ", GetLastError());
-      return false;
-   }
-
-   return true;
-}
-
-//+------------------------------------------------------------------+
-//|                                                                  |
 //+------------------------------------------------------------------+
 bool CMMDialog::ResetPanel()
 {
@@ -776,7 +757,19 @@ bool CMMDialog::PlaceMarketOrder(const MMInputs &inputs, const ENUM_ORDER_TYPE o
       return true;
    }
 
-   double lot_val = MMLotByPoints(entry, sl, inputs.risk_pct);
+   if(AccountInfoInteger(ACCOUNT_MARGIN_MODE) != ACCOUNT_MARGIN_MODE_RETAIL_HEDGING
+      && PositionSelect(_Symbol))
+   {
+      Alert("This netting account already has a position on " + _Symbol);
+      return true;
+   }
+
+   double lot_val = MMRiskVolume(order_type, entry, sl, inputs.risk_pct);
+   if(lot_val == EMPTY_VALUE)
+   {
+      Alert("Cannot calculate a valid stop-loss estimate in the account currency.");
+      return true;
+   }
    string comment = OrderComment(inputs, entry, sl, tp);
    printf("calculated lot: %g", lot_val);
 
@@ -784,6 +777,17 @@ bool CMMDialog::PlaceMarketOrder(const MMInputs &inputs, const ENUM_ORDER_TYPE o
    {
       Alert("LOT is not enough");
       return true;
+   }
+
+   if(!m_ct.SetTypeFillingBySymbol(_Symbol))
+   {
+      long execution = SymbolInfoInteger(_Symbol, SYMBOL_TRADE_EXEMODE);
+      if(execution == SYMBOL_TRADE_EXECUTION_MARKET)
+      {
+         Alert("Cannot determine a supported filling policy for " + _Symbol);
+         return true;
+      }
+      m_ct.SetTypeFilling(ORDER_FILLING_RETURN);
    }
 
    ResetLastError();

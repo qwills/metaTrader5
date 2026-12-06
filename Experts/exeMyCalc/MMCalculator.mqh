@@ -129,24 +129,25 @@ double MMMinimumStopsDistance()
    return (double)required_level * SymbolInfoDouble(_Symbol, SYMBOL_POINT);
 }
 
-double MMLotByPoints(const double entry, const double sl, const double riskpct)
+double MMRiskVolume(const ENUM_ORDER_TYPE side, const double entry, const double sl, const double risk_percent)
 {
-   double balance     = AccountInfoDouble(ACCOUNT_BALANCE);
-   double risk_usd    = riskpct / 100.0 * balance;
-   double tick_size   = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
-   double tick_value  = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE_LOSS);
-   double distance    = MathAbs(entry - sl);
+   double minimum = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+   double budget = AccountInfoDouble(ACCOUNT_BALANCE) * (risk_percent / 100.0);
+   double profit = 0.0;
+   if(budget <= 0.0 || minimum <= 0.0
+      || !OrderCalcProfit(side, _Symbol, minimum, entry, sl, profit)
+      || !MathIsValidNumber(profit) || profit >= 0.0)
+      return EMPTY_VALUE;
 
-   if(tick_value <= 0.0)
-      tick_value = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE);
+   double raw = budget / (-profit) * minimum;
+   if(!MathIsValidNumber(raw)) return EMPTY_VALUE;
+   double volume = MMNormalizeVolumeDown(raw);
+   if(volume <= 0.0) return 0.0;
 
-   if(risk_usd <= 0.0 || tick_size <= 0.0 || tick_value <= 0.0 || distance <= 0.0)
-      return 0.0;
-
-   double loss_per_lot = (distance / tick_size) * tick_value;
-   double lot = risk_usd / loss_per_lot;
-
-   return MMNormalizeVolumeDown(lot);
+   if(!OrderCalcProfit(side, _Symbol, volume, entry, sl, profit)
+      || !MathIsValidNumber(profit) || profit >= 0.0 || -profit > budget)
+      return EMPTY_VALUE;
+   return volume;
 }
 
 string MMRewardRiskText(const double entry, const double sl, const double tp)
@@ -194,10 +195,10 @@ bool MMTPFromRewardRisk(const double entry, const double sl, const double rr, do
    return true;
 }
 
-string MMLotText(const double entry, const double sl, const double riskpct)
+string MMLotText(const ENUM_ORDER_TYPE side, const double entry, const double sl, const double riskpct)
 {
-   double lot = MMLotByPoints(entry, sl, riskpct);
-   if(lot < SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN))
+   double lot = MMRiskVolume(side, entry, sl, riskpct);
+   if(lot == EMPTY_VALUE || lot <= 0.0)
       return "-";
 
    return DoubleToString(lot, MMVolumeDigits(SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP)));
