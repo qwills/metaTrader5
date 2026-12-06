@@ -1,13 +1,13 @@
 #ifndef BOLLINGER_TABLE_VIEW_MQH
 #define BOLLINGER_TABLE_VIEW_MQH
 
-// Table drawing, display cache and chart-change handoff. No SMA calculation.
+// Table drawing, instance-local display cache. No SMA calculation.
 ENUM_TIMEFRAMES Timeframes[9] = {PERIOD_M1, PERIOD_M5, PERIOD_M15, PERIOD_M30,
                                PERIOD_H1, PERIOD_H4, PERIOD_D1, PERIOD_W1, PERIOD_MN1};
 string TimeframeNames[9] = {"M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1"};
 bool TimeframeEnabled[9];
 int SelectedCount = 0;
-string Prefix = "", TableKey = "";
+string Prefix = "";
 string LastValidText[9];
 color LastValidColor[9];
 datetime LastValidTime[9];
@@ -15,43 +15,55 @@ bool RowFresh[9];
 bool TableNeedsRepair = false;
 bool LayoutCheckPending = false;
 datetime LastRepairLog = 0;
-bool RestorePending = false, RestoreRetry = false;
 datetime NextAuditTime = 0;
-datetime PublishedTime[9]; // Timestamp shared by the tooltip and chart checkpoint.
-string QueuedText[9], QueuedTooltip[9], QueuedCache[9];
+datetime PublishedTime[9]; // Last timestamp sent to the tooltip.
+string QueuedText[9], QueuedTooltip[9];
 color QueuedColor[9];
 bool QueuedColorKnown[9];
 
-string LeaseKey(const string prefix) { return prefix + "Released"; }
+string InstanceKey(const string prefix) { return prefix + "Owner"; }
 
-bool SetLease(const string prefix, const double released)
+void RemoveOrphanTables()
 {
-   string key = LeaseKey(prefix);
-   // Temporary terminal globals are independent of the graphical command queue.
-   if(!GlobalVariableCheck(key) && !GlobalVariableTemp(key)) return false;
-   return GlobalVariableSet(key, released) > 0;
-}
-
-void DeleteTable(const string prefix)
-{
-   // Queue only our known objects. Do not flush the chart with ObjectsDeleteAll.
-   string names[5] = {"Background", "Title", "TF", "Middle", "State"};
-   for(int i = 0; i < 5; i++) ObjectDelete(0, prefix + names[i]);
-   for(int i = 0; i < 9; i++)
+   string chart_id = IntegerToString(ChartID()) + "_";
+   string candidates[];
+   int count = 0;
+   int objects = ObjectsTotal(0, 0, -1);
+   for(int i = 0; i < objects; i++)
    {
-      string number = IntegerToString(i);
-      ObjectDelete(0, prefix + "TF" + number);
-      ObjectDelete(0, prefix + "Value" + number);
-      ObjectDelete(0, prefix + "Cache" + number);
+      string name = ObjectName(0, i, 0, -1);
+      int length = StringLen(name);
+      string candidate;
+      if(StringFind(name, "BBT3_") == 0 && length > 10 &&
+         StringSubstr(name, length - 10) == "Background")
+      {
+         candidate = StringSubstr(name, 0, length - 10);
+         if(candidate != Prefix && StringFind(candidate, "BBT3_" + chart_id) == 0 &&
+            GlobalVariableCheck(InstanceKey(candidate))) continue;
+      }
+      else
+      {
+         if(StringFind(name, "BBT_") != 0 || length <= 5 ||
+            StringSubstr(name, length - 5) != "State") continue;
+         string marker = ObjectGetString(0, name, OBJPROP_TEXT);
+         if(StringFind(marker, "active|BBT2|") != 0 &&
+            StringFind(marker, "pending|BBT2|") != 0) continue;
+         candidate = StringSubstr(name, 0, length - 5);
+         if(StringFind(candidate, "BBT_" + chart_id) == 0 &&
+            GlobalVariableCheck(candidate + "Released")) continue;
+      }
+      if(ArrayResize(candidates, count + 1, 16) != count + 1) break;
+      candidates[count++] = candidate;
    }
-   GlobalVariableDel(LeaseKey(prefix));
+   for(int i = 0; i < count; i++)
+      ObjectsDeleteAll(0, candidates[i]);
 }
 
 void ForgetQueuedDisplay()
 {
    for(int i = 0; i < 9; i++)
    {
-      QueuedText[i] = ""; QueuedTooltip[i] = ""; QueuedCache[i] = "";
+      QueuedText[i] = ""; QueuedTooltip[i] = "";
       QueuedColorKnown[i] = false;
    }
 }
@@ -70,18 +82,6 @@ void ConfigureTimeframes()
    SelectedCount = 0;
    for(int i = 0; i < 9; i++)
       if(TimeframeEnabled[i]) SelectedCount++;
-}
-
-string TableSettingsKey()
-{
-   // Schema, not release version. Chart timeframe is deliberately excluded.
-   string key = "BBT2|" + IntegerToString(InpPeriod) + "|" +
-                DoubleToString(InpDeviation, 16) + "|" + IntegerToString(InpAppliedPrice) + "|" +
-                IntegerToString(InpTableX) + "|" + IntegerToString(InpTableY) + "|" +
-                IntegerToString(InpFontSize) + "|" + IntegerToString(InpUpperColor) + "|" +
-                IntegerToString(InpMiddleColor) + "|" + IntegerToString(InpLowerColor) + "|";
-   for(int i = 0; i < 9; i++) key += TimeframeEnabled[i] ? "1" : "0";
-   return key + "|";
 }
 
 bool SetText(const string name, const ENUM_OBJECT_PROPERTY_STRING property, const string value)
@@ -121,129 +121,6 @@ bool CreateLabel(const string suffix, const string text, const int x, const int 
    ok = SetText(name, OBJPROP_FONT, "Consolas") && ok;
    ok = SetText(name, OBJPROP_TEXT, text) && ok;
    return ok;
-}
-
-bool CreateHiddenLabel(const string suffix, const string text)
-{
-   string name = Prefix + suffix;
-   if(!EnsureObject(name, OBJ_LABEL)) return false;
-   // Hide before assigning metadata, so intermediate chart paints cannot show it.
-   if(!SetNumber(name, OBJPROP_TIMEFRAMES, OBJ_NO_PERIODS)) return false;
-   bool ok = SetNumber(name, OBJPROP_HIDDEN, true);
-   ok = SetNumber(name, OBJPROP_SELECTABLE, false) && ok;
-   return SetText(name, OBJPROP_TEXT, text) && ok;
-}
-
-bool ValidNumberText(const string text)
-{
-   int length = StringLen(text), digits = 0, dots = 0;
-   if(length == 0 || length > 64) return false;
-   for(int i = 0; i < length; i++)
-   {
-      ushort ch = StringGetCharacter(text, i);
-      if(ch >= '0' && ch <= '9') digits++;
-      else if(ch == '.' && dots == 0) dots++;
-      else if(ch != '-' || i != 0) return false;
-   }
-   double value = StringToDouble(text);
-   return digits > 0 && MathIsValidNumber(value) && value != EMPTY_VALUE;
-}
-
-bool ValidIntegerText(const string text)
-{
-   if(StringLen(text) == 0 || StringLen(text) > 18) return false;
-   for(int i = 0; i < StringLen(text); i++)
-      if(StringGetCharacter(text, i) < '0' || StringGetCharacter(text, i) > '9') return false;
-   return true;
-}
-
-bool ValidSignalColor(const color value)
-{
-   return value == clrLimeGreen || value == clrRed || value == clrDodgerBlue ||
-          value == clrOrange || value == clrSilver;
-}
-
-string EncodeRow(const int row)
-{
-   if(LastValidText[row] == "") return "1|0|0|Loading...";
-   return "1|" + IntegerToString(PublishedTime[row]) + "|" +
-          IntegerToString(LastValidColor[row]) + "|" + LastValidText[row];
-}
-
-bool DecodeRow(const string text, string &value, color &tint, datetime &updated)
-{
-   string fields[];
-   if(StringSplit(text, '|', fields) != 4 || fields[0] != "1" ||
-      !ValidIntegerText(fields[1]) || !ValidIntegerText(fields[2])) return false;
-   if(fields[1] == "0" && fields[2] == "0" && fields[3] == "Loading...")
-   {
-      value = ""; tint = clrSilver; updated = 0;
-      return true;
-   }
-   long raw_color = StringToInteger(fields[2]);
-   updated = (datetime)StringToInteger(fields[1]);
-   if(raw_color > 0xFFFFFF || !ValidSignalColor((color)raw_color) || updated <= 0 ||
-      updated > TimeLocal() || !ValidNumberText(fields[3])) return false;
-   value = fields[3]; tint = (color)raw_color;
-   return true;
-}
-
-bool RestoreTable()
-{
-   RestoreRetry = false;
-   string pending_key = "pending|" + TableKey;
-   string active_key = "active|" + TableKey;
-   // Backward traversal remains valid when an invalid candidate is deleted.
-   for(int n = ObjectsTotal(0, 0, OBJ_LABEL) - 1; n >= 0; n--)
-   {
-      string name = ObjectName(0, n, 0, OBJ_LABEL);
-      int length = StringLen(name);
-      if(StringFind(name, "BBT_") != 0 || length < 5 ||
-         StringSubstr(name, length - 5) != "State") continue;
-      string marker = ObjectGetString(0, name, OBJPROP_TEXT);
-      string candidate = StringSubstr(name, 0, length - 5);
-      bool legacy_pending = StringFind(marker, pending_key) == 0;
-      string lease = LeaseKey(candidate);
-      bool has_lease = GlobalVariableCheck(lease);
-      bool released = has_lease && GlobalVariableGet(lease) == 1;
-      if(!legacy_pending && !(released && StringFind(marker, active_key) == 0)) continue;
-      if(legacy_pending && has_lease && !released) continue;
-      string values[9]; color tints[9]; datetime updated[9];
-      bool valid = marker == (legacy_pending ? pending_key : active_key) + _Symbol;
-      for(int i = 0; i < 9 && valid; i++)
-      {
-         if(!TimeframeEnabled[i]) continue;
-         string cache = candidate + "Cache" + IntegerToString(i);
-         valid = ObjectFind(0, cache) >= 0 &&
-                 DecodeRow(ObjectGetString(0, cache, OBJPROP_TEXT), values[i], tints[i], updated[i]);
-      }
-      // Claim one released instance. Live same-settings instances keep lease=0.
-      if(valid && legacy_pending && !has_lease && !SetLease(candidate, 1))
-      { RestoreRetry = true; return false; }
-      if(valid)
-      {
-         if(!GlobalVariableSetOnCondition(lease, 0, 1))
-         {
-            if(GlobalVariableCheck(lease) && GlobalVariableGet(lease) == 1)
-            { RestoreRetry = true; return false; }
-            continue; // another instance claimed it; never delete its table
-         }
-         Prefix = candidate;
-         for(int i = 0; i < 9; i++)
-         {
-            if(!TimeframeEnabled[i]) continue;
-            LastValidText[i] = values[i]; LastValidColor[i] = tints[i];
-            LastValidTime[i] = updated[i]; RowFresh[i] = false;
-            PublishedTime[i] = updated[i];
-         }
-         return true;
-      }
-      DeleteTable(candidate);
-      // Continue searching: another matching pending instance may be valid.
-      int remaining = ObjectsTotal(0, 0, OBJ_LABEL);
-      if(n > remaining) n = remaining;
-   }
-   return false;
 }
 
 string RowText(const int row)
@@ -292,10 +169,8 @@ bool CreateTable()
       ok = CreateLabel(suffix, RowText(i), value_x, y) && ok;
       ok = SetNumber(name, OBJPROP_COLOR, LastValidText[i] == "" ? clrSilver : LastValidColor[i]) && ok;
       ok = SetText(name, OBJPROP_TOOLTIP, RowTooltip(i)) && ok;
-      ok = CreateHiddenLabel("Cache" + IntegerToString(i), EncodeRow(i)) && ok;
       row++;
    }
-   ok = CreateHiddenLabel("State", "active|" + TableKey + _Symbol) && ok;
    LayoutCheckPending = true;
    TableNeedsRepair = !ok;
    return ok;
@@ -303,21 +178,19 @@ bool CreateTable()
 
 bool TableObjectsReady()
 {
-   string names[5] = {"Background", "Title", "TF", "Middle", "State"};
-   for(int i = 0; i < 5; i++)
+   string names[4] = {"Background", "Title", "TF", "Middle"};
+   for(int i = 0; i < 4; i++)
       if(ObjectFind(0, Prefix + names[i]) < 0 ||
          ObjectGetInteger(0, Prefix + names[i], OBJPROP_TYPE) != (i == 0 ? OBJ_RECTANGLE_LABEL : OBJ_LABEL))
          return false;
-   if(ObjectGetInteger(0, Prefix + "State", OBJPROP_TIMEFRAMES) != OBJ_NO_PERIODS) return false;
    for(int i = 0; i < 9; i++)
    {
       if(!TimeframeEnabled[i]) continue;
-      string suffixes[3] = {"TF", "Value", "Cache"};
-      for(int k = 0; k < 3; k++)
+      string suffixes[2] = {"TF", "Value"};
+      for(int k = 0; k < 2; k++)
       {
          string name = Prefix + suffixes[k] + IntegerToString(i);
          if(ObjectFind(0, name) < 0 || ObjectGetInteger(0, name, OBJPROP_TYPE) != OBJ_LABEL) return false;
-         if(k == 2 && ObjectGetInteger(0, name, OBJPROP_TIMEFRAMES) != OBJ_NO_PERIODS) return false;
       }
    }
    return true;
@@ -381,23 +254,15 @@ bool ReadTableRow(const int row, string &text, color &tint)
 void RefreshTable()
 {
    if(SelectedCount == 0) return;
-   if(RestorePending)
+   if(Prefix == "")
    {
-      // Restore only after init has finished; a timeframe switch never waits on UI.
-      RestorePending = false;
-      if(!RestoreTable())
-      {
-         if(RestoreRetry) { RestorePending = true; return; }
-         Prefix = "BBT_" + IntegerToString(ChartID()) + "_" + IntegerToString((long)GetMicrosecondCount()) + "_";
-         SetLease(Prefix, 0);
-         TableNeedsRepair = true;
-      }
-      else
-         LayoutCheckPending = true;
-      ForgetQueuedDisplay();
-      NextAuditTime = 0;
+      string candidate = "BBT3_" + IntegerToString(ChartID()) + "_" +
+                         IntegerToString((long)GetMicrosecondCount()) + "_";
+      if(!GlobalVariableTemp(InstanceKey(candidate))) return;
+      Prefix = candidate;
+      RemoveOrphanTables();
+      TableNeedsRepair = true;
    }
-   if(Prefix == "") return;
    datetime now = TimeLocal();
    for(int i = 0; i < 9; i++)
    {
@@ -438,7 +303,6 @@ void RefreshTable()
             QueuedColor[i] = (color)ObjectGetInteger(0, name, OBJPROP_COLOR);
             QueuedColorKnown[i] = true;
             QueuedTooltip[i] = ObjectGetString(0, name, OBJPROP_TOOLTIP);
-            QueuedCache[i] = ObjectGetString(0, Prefix + "Cache" + IntegerToString(i), OBJPROP_TEXT);
          }
       }
       NextAuditTime = now + 5;
@@ -466,11 +330,9 @@ void RefreshTable()
       { QueuedText[i] = text; changed = true; }
       if((!QueuedColorKnown[i] || QueuedColor[i] != tint) && ObjectSetInteger(0, name, OBJPROP_COLOR, tint))
       { QueuedColor[i] = tint; QueuedColorKnown[i] = true; changed = true; }
-      string tooltip = RowTooltip(i), checkpoint = EncodeRow(i);
+      string tooltip = RowTooltip(i);
       if(QueuedTooltip[i] != tooltip && ObjectSetString(0, name, OBJPROP_TOOLTIP, tooltip))
          QueuedTooltip[i] = tooltip;
-      if(QueuedCache[i] != checkpoint && ObjectSetString(0, Prefix + "Cache" + IntegerToString(i), OBJPROP_TEXT, checkpoint))
-         QueuedCache[i] = checkpoint;
    }
    if(changed) ChartRedraw(0);
 }

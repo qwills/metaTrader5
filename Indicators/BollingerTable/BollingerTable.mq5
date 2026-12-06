@@ -1,5 +1,5 @@
 #property copyright "will_santoso"
-#property version   "2.01"
+#property version   "3.00"
 #property description "Bollinger Bands with a current-candle multi-timeframe middle-band table."
 #property indicator_chart_window
 #property indicator_buffers 3
@@ -54,13 +54,11 @@ int OnInit()
    Prefix = "";
    TableNeedsRepair = false;
    LayoutCheckPending = false; LastRepairLog = 0;
-   RestorePending = false; RestoreRetry = false; NextAuditTime = 0; ForgetQueuedDisplay();
+   NextAuditTime = 0; ForgetQueuedDisplay();
    ArrayInitialize(LastValidTime, 0);
    ArrayInitialize(PublishedTime, 0);
    for(int i = 0; i < 9; i++) { LastValidText[i] = ""; RowFresh[i] = false; }
    ConfigureTimeframes();
-   TableKey = TableSettingsKey();
-   RestorePending = SelectedCount > 0;
    if(InpPeriod < 2 || InpPeriod >= 2147483647 || !MathIsValidNumber(InpDeviation) || InpDeviation <= 0 ||
       InpTableX < 0 || InpTableY < 0 || InpFontSize < 8 || InpFontSize > 16)
       return InitFailure("inputs", INIT_PARAMETERS_INCORRECT);
@@ -84,7 +82,7 @@ int OnInit()
       // No graphical API, history read or restoration in init.
       if(!EventSetTimer(1)) return InitFailure("timer");
    }
-   PrintFormat("BollingerTable 2.01: initialized (%s, %s, %d table rows)",
+   PrintFormat("BollingerTable 3.00: initialized (%s, %s, %d table rows)",
                _Symbol, EnumToString(_Period), SelectedCount);
    return INIT_SUCCEEDED;
 }
@@ -126,18 +124,15 @@ void OnTimer() { RefreshTable(); }
 void OnDeinit(const int reason)
 {
    EventKillTimer();
-   if(reason == REASON_CHARTCHANGE)
+   if(Prefix != "")
    {
-      // No graphical calls, reads, deletion or redraw during a timeframe change.
-      // The last periodic checkpoint is validated by the next instance's timer.
-      if(Prefix != "" && !SetLease(Prefix, 1))
-         PrintFormat("BollingerTable: could not release table checkpoint (error=%d)", GetLastError());
-   }
-   else
-   {
-      // Removal/init failure before the first timer still owns one released table.
-      if(Prefix == "" && RestorePending) RestoreTable();
-      if(Prefix != "") DeleteTable(Prefix);
+      ResetLastError();
+      int deleted = ObjectsDeleteAll(0, Prefix);
+      int error = GetLastError();
+      GlobalVariableDel(InstanceKey(Prefix));
+      if(deleted > 0) ChartRedraw(0);
+      PrintFormat("BollingerTable: deinit reason=%d chart=%I64d prefix='%s' deleted=%d error=%d",
+                  reason, ChartID(), Prefix, deleted, error);
    }
    Data.Close();
 }

@@ -48,6 +48,9 @@ template<class T> struct MqlArray {
  T &operator[](int i) { return data.at(i); }
  const T &operator[](int i) const { return data.at(i); }
 };
+template<class T> int ArrayResize(MqlArray<T> &array,int size,int) {
+ array.data.resize(size); return size;
+}
 template<class T> bool ArraySetAsSeries(MqlArray<T> &,bool value) { assert(!value); return true; }
 template<class T,class U> void ArrayInitialize(MqlArray<T> &array,U value) {
  std::fill(array.data.begin(),array.data.end(),static_cast<T>(value));
@@ -94,7 +97,7 @@ long GetMicrosecondCount() { return ++sequence; }
 std::map<string,double> temporary_globals;
 bool reject_claims=false;
 bool GlobalVariableCheck(const string &key) { return temporary_globals.count(key)>0; }
-bool GlobalVariableTemp(const string &key) { temporary_globals.emplace(key,0); return true; }
+bool GlobalVariableTemp(const string &key) { return temporary_globals.emplace(key,0).second; }
 datetime GlobalVariableSet(const string &key,double value) {
  if(!temporary_globals.count(key)) return 0;
  temporary_globals[key]=value; return wall_time;
@@ -114,6 +117,7 @@ std::vector<std::function<void()>> commands;
 int redraws=0, object_writes=0, dropped_writes=0, object_reads=0, log_messages=0;
 int delete_all_calls=0, delete_calls=0;
 int GetLastError() { return 0; }
+void ResetLastError() {}
 template<class... Args> void PrintFormat(const string &,Args...) { ++log_messages; }
 bool reject_commands=false, drop_next_write=false, drop_all_writes=false, fail_create=false;
 void Flush() { auto pending=std::move(commands); commands.clear(); for(auto &call:pending) call(); }

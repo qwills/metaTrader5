@@ -21,38 +21,18 @@ A C++17 compiler is required. Tests use AddressSanitizer/UndefinedBehaviorSaniti
 and temporary build directories. These adapters are not MQL5 compilers;
 MetaEditor F7, chart rendering and Windows CMD execution need Windows validation.
 
-BollingerTable compiles the entire production indicator through
-bollinger_table_adapter.py and fixtures/bollinger_table_checks.cpp, including
-OnInit, CreateTable, OnCalculate, OnTimer and OnDeinit. Its queued object model
-separates command acceptance from execution and can drop accepted writes.
-Checks cover init failure cleanup, full/incremental/reset plot-buffer copies,
-partial copy rejection, all seven applied prices, flat-series numerical stability,
-native middle/Close consistency, default/custom/empty TF selection, stale markers
-and timestamps, connection/data recovery, missing/wrong-type object repair,
-cache/schema validation, invalid-candidate scanning and multiple instances.
-Version 2.00 uses one native chart iBands handle and lazily creates iMA MODE_SMA
-handles for selected non-chart timeframes. The chart TF borrows its BB middle.
-Full-source tests expand all sibling headers without substituting production functions.
-Native-handle tests cover all applied prices, creation retry, reuse/ownership,
-release exactly once, warm-up, invalid/partial buffers, observable intrabar changes
-across rates/buffer copies and machine-level equality. The fake terminal supplies
-native calculation outputs; numerical agreement with real iMA/iBands remains a
-Windows check. Historical regression coverage includes:
-Version 1.07 regressions defer table creation to the timer, preserve working plot
-buffers through GUI failures, verify queued layout changes on a later timer,
-and bound synchronous object calls in init/handoff/steady refresh. A fixture with
-1,000 unrelated drawing objects checks that restore enumerates labels only.
-These call-count assertions are not native MT5 latency or rendering benchmarks.
-Version 1.08 adds temporary terminal-global ownership claims, deferred restore,
-asynchronous scoped deletion and display-command caching with five-second audits.
-Tests assert zero graphical reads in init/ordinary refresh, zero graphical calls
-in timeframe-change deinit, and zero ObjectsDeleteAll calls. Regressions cover rapid
-changes before the timer, rejected claims, pending legacy markers and delayed
-recovery from accepted-but-dropped writes. The fake UI executes queued commands
-between event handlers; terminal globals do not flush that queue.
-The adapter does not validate native iBands calculations, history downloads,
-scheduler behavior, latency or GUI rendering. Windows F7 and visual checks remain
-required; see Indicators/BollingerTable/README.md.
+BollingerTable compiles the production indicator and sibling headers through
+`bollinger_table_adapter.py` and `fixtures/bollinger_table_checks.cpp`. The fake
+terminal separates queued chart commands from their execution and can drop accepted
+writes. Checks cover native handle ownership and retry, applied prices, plot-buffer
+copies, partial data, intrabar changes, cross and equality signals, timeframe
+selection, stale values and timestamps, and repair of missing or wrong-type objects.
+
+Version 3.00 checks scoped cleanup at timeframe change and removal, reinitialization
+before the first timer, isolation of simultaneous tables, and migration of orphaned
+chart objects. The adapter cannot validate native iBands calculations, history
+downloads, scheduler behavior, latency or rendering. MetaEditor F7 and Windows chart
+checks remain required. See `Indicators/BollingerTable/README.md`.
 
 manualFibo execution tests use manualfibo_trade_adapter.py, a fake broker that
 records requests without network access. They cover batch preflight/margin,

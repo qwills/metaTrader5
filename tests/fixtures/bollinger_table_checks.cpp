@@ -85,7 +85,6 @@ void CheckLiveTable()
     assert(ObjectGetString(0,Prefix+"Title",OBJPROP_TEXT)=="BB");
     assert(ObjectGetInteger(0,Prefix+"Background",OBJPROP_YSIZE)==156);
     assert(ObjectFind(0,Prefix+"Value0")==-1 && ObjectFind(0,Prefix+"Value8")==-1);
-    assert(ObjectGetInteger(0,Prefix+"Cache2",OBJPROP_TIMEFRAMES)==OBJ_NO_PERIODS);
     assert(Display()=="100.10000" && Tint()==clrDodgerBlue);
     assert(plots[std::make_pair(0,PLOT_LINE_COLOR)]==clrDodgerBlue);
     assert(plots[std::make_pair(1,PLOT_LINE_COLOR)]==clrRed);
@@ -96,7 +95,7 @@ void CheckLiveTable()
     Tick(); assert(object_reads==reads_before); // no graphical reads on ordinary refresh
     wall_time++;
     Tick(); assert(redraws==before && object_writes==writes);
-    Tick(4); assert(redraws==before && object_writes==writes+2*SelectedCount);
+    Tick(4); assert(redraws==before && object_writes==writes+SelectedCount);
     histories[PERIOD_M15].back().close=99;
     Tick(); assert(Display()=="99.95000" && Tint()==clrOrange);
     histories[PERIOD_M15].back().close=100;
@@ -114,15 +113,13 @@ void CheckLiveTable()
     before=redraws; Tick(); assert(redraws==before);
     connected=true; Tick(); assert(Display()=="100.05000" && RowFresh[2]);
     // Missing value, background, metadata, header, or wrong type repairs without losing cache.
-    for(const string suffix:{"Value2","Background","Cache2","State","TF"})
+    for(const string suffix:{"Value2","Background","TF"})
     {
         ObjectDelete(0,Prefix+suffix); Flush(); Tick(5);
         assert(TableObjectsReady() && Display()=="100.05000");
     }
     objects[ValueName()].number[OBJPROP_TYPE]=OBJ_RECTANGLE_LABEL;
     Tick(5); assert(ObjectGetInteger(0,ValueName(),OBJPROP_TYPE)==OBJ_LABEL);
-    objects[Prefix+"Cache2"].number[OBJPROP_TIMEFRAMES]=0x1FFFFF;
-    Tick(5); assert(ObjectGetInteger(0,Prefix+"Cache2",OBJPROP_TIMEFRAMES)==OBJ_NO_PERIODS);
     Stop(REASON_REMOVE); assert(objects.empty() && live_handles.empty() && !timer_running);
 }
 void CheckPrices()
@@ -173,82 +170,51 @@ void CheckQueuedCommands()
 void CheckReload()
 {
     Reset(); assert(Start()==INIT_SUCCEEDED);
-    string prefix=Prefix, value=Display(); datetime last=LastValidTime[2];
-    int reads=rates_calls, redraw_count=redraws;
-    Stop(REASON_CHARTCHANGE);
-    assert(live_handles.empty() && !objects.empty() && redraws==redraw_count);
+    string old=Prefix;
+    int paints=redraws;
+    OnDeinit(REASON_CHARTCHANGE); // cleanup must finish without a tick or test-side Flush
+    assert(objects.empty() && temporary_globals.empty() && live_handles.empty());
+    assert(redraws==paints+1);
     _Period=PERIOD_H4; rates_ready=false;
-    assert(OnInit()==INIT_SUCCEEDED && Prefix.empty() && rates_calls==reads);
-    Tick(); assert(Prefix==prefix);
-    assert(LastValidTime[2]==last && LastValidText[2]==value && Display()==value);
-    Tick(); assert(Display()==value && redraws==redraw_count);
-    wall_time+=4; Tick(); assert(Display()==value+" *");
-    Stop(REASON_CHARTCHANGE);
-    assert(Start()==INIT_SUCCEEDED && LastValidText[2]==value); // '*' never enters numeric cache
-    rates_ready=true; Tick(); assert(Display()==value);
-    // Visual text is not used as numerical state, even if externally tampered.
-    SetText(ValueName(),OBJPROP_TEXT,"not-a-number");
-    SetNumber(ValueName(),OBJPROP_XDISTANCE,0);
-    Stop(REASON_CHARTCHANGE); assert(Start()==INIT_SUCCEEDED);
-    assert(LastValidText[2]==value); Tick(); assert(Display()==value);
-    assert(TableLayoutReady());
-    // Changing symbol discards old cache but retains no orphaned table.
-    Stop(REASON_CHARTCHANGE); _Symbol="GBPUSD";
-    assert(Start()==INIT_SUCCEEDED && Prefix!=prefix);
-    assert(ObjectFind(0,prefix+"State")==-1);
+    assert(OnInit()==INIT_SUCCEEDED && Prefix.empty());
+    OnDeinit(REASON_REMOVE); // removed before creating any table
+    assert(objects.empty() && temporary_globals.empty());
+    assert(Start()==INIT_SUCCEEDED && Prefix!=old && Display()=="Loading...");
+    rates_ready=true; Tick(); assert(Display()=="100.10000");
     Stop(REASON_REMOVE); assert(objects.empty());
-}
-void CheckCandidatesAndValidation()
-{
-    Reset(); assert(Start()==INIT_SUCCEEDED);
-    string valid=Prefix;
-    Stop(REASON_CHARTCHANGE);
-    // Add a later-sorted invalid candidate so backward traversal examines it first.
-    string invalid="BBT_z_invalid_";
-    ObjectCreate(0,invalid+"State",OBJ_LABEL,0,0,0);
-    assert(SetText(invalid+"State",OBJPROP_TEXT,"pending|"+TableKey+_Symbol));
-    assert(Start()==INIT_SUCCEEDED && Prefix==valid);
-    assert(ObjectFind(0,invalid+"State")==-1);
-    // A missing visual label is repaired using independent numerical cache.
-    Stop(REASON_CHARTCHANGE); ObjectDelete(0,valid+"Value2"); Flush();
-    assert(Start()==INIT_SUCCEEDED && Prefix==valid);
-    Tick(); assert(Display()=="100.10000");
-    string number; color tint; datetime updated;
-    for(const string bad:{"", "nan", "1abc", "--1", "1.2.3", "-", ".", "1e300", "1,2"})
-        assert(!ValidNumberText(bad));
-    for(const string good:{"0", "-1.25", "100.00000"}) assert(ValidNumberText(good));
-    for(const string bad:{"1|1|255|nan", "1|-1|255|1", "1|1|99999999999|1", "1|1|255|1|extra",
-                          "1|1|256|1", "2|1|255|1", "1|1x|255|1"})
-        assert(!DecodeRow(bad,number,tint,updated));
-    Stop(REASON_CHARTCHANGE);
-    assert(SetText(valid+"Cache2",OBJPROP_TEXT,"1|1|255|not-a-number"));
-    assert(Start()==INIT_SUCCEEDED && Prefix!=valid);
-    assert(ObjectFind(0,valid+"State")==-1);
-    Stop(REASON_REMOVE);
 }
 void CheckMultipleInstances()
 {
     Reset(); assert(Start()==INIT_SUCCEEDED);
-    string first=Prefix; Stop(REASON_CHARTCHANGE);
-    // Clone a same-settings pending instance; each claim must be independent.
+    string first=Prefix;
     auto snapshot=objects;
-    string second="BBT_z_second_";
-    for(const auto &entry:snapshot)
-        objects[second+entry.first.substr(first.size())]=entry.second;
-    assert(SetLease(second,1));
+    // Keep the first instance's chart objects and reservation while simulating
+    // a second attachment in the single-instance adapter.
+    assert(OnInit()==INIT_SUCCEEDED);
+    Tick(); assert(Prefix!=first && objects.size()==2*snapshot.size());
+    OnDeinit(REASON_REMOVE);
+    assert(objects.size()==snapshot.size() && GlobalVariableCheck(InstanceKey(first)));
+    for(const auto &entry:objects) assert(entry.first.find(first)==0);
+}
+void CheckLegacyCleanup()
+{
+    Reset();
+    for(const string prefix:{"BBT_123_orphan_", "BBT_456_copy_", "BBT_123_live_"})
+    {
+        ObjectCreate(0,prefix+"Background",OBJ_RECTANGLE_LABEL,0,0,0);
+        ObjectCreate(0,prefix+"State",OBJ_LABEL,0,0,0);
+        SetText(prefix+"State",OBJPROP_TEXT,"active|BBT2|legacy");
+    }
+    assert(GlobalVariableTemp("BBT_123_live_Released"));
+    assert(GlobalVariableTemp("BBT_456_copy_Released"));
+    ObjectCreate(0,"BBT3_123_orphan_Background",OBJ_RECTANGLE_LABEL,0,0,0);
     assert(Start()==INIT_SUCCEEDED);
-    string claimed=Prefix;
-    Stop(REASON_REMOVE);
-    assert(Start()==INIT_SUCCEEDED && Prefix!=claimed);
-    Stop(REASON_REMOVE); assert(objects.empty());
-    Reset(); assert(Start()==INIT_SUCCEEDED);
-    first=Prefix; Stop(REASON_CHARTCHANGE);
-    InpTableX=300; assert(Start()==INIT_SUCCEEDED && Prefix!=first);
-    second=Prefix; Stop(REASON_CHARTCHANGE);
-    InpTableX=20; assert(Start()==INIT_SUCCEEDED && Prefix==first);
-    Stop(REASON_REMOVE); assert(ObjectFind(0,second+"State")>=0);
-    InpTableX=300; assert(Start()==INIT_SUCCEEDED && Prefix==second);
-    Stop(REASON_REMOVE); assert(objects.empty());
+    assert(ObjectFind(0,"BBT3_123_orphan_Background")==-1);
+    assert(ObjectFind(0,"BBT_123_orphan_State")==-1);
+    assert(ObjectFind(0,"BBT_456_copy_State")==-1);
+    assert(GlobalVariableCheck("BBT_456_copy_Released"));
+    OnDeinit(REASON_REMOVE);
+    assert(objects.size()==2 && ObjectFind(0,"BBT_123_live_State")>=0);
 }
 void CheckSelectionAndFailures()
 {
@@ -292,7 +258,7 @@ void CheckSelectionAndFailures()
 void CheckLightInitAndDeferredLayout()
 {
     Reset();
-    // A chart with many drawing objects must not be enumerated one object at a time.
+    // Init must stay lightweight even on a chart with many drawing objects.
     for(int i=0;i<1000;++i)
         objects["OTHER_"+IntegerToString(i)].number[OBJPROP_TYPE]=OBJ_RECTANGLE_LABEL;
     int reads=object_reads;
@@ -304,10 +270,10 @@ void CheckLightInitAndDeferredLayout()
     assert(object_writes>builds_before && TableObjectsReady() && TableLayoutReady());
     int reads_before=object_reads;
     Stop(REASON_CHARTCHANGE);
-    assert(object_reads==reads_before && delete_all_calls==0); // no graphical barriers on handoff
+    assert(object_reads==reads_before && delete_all_calls==1); // one scoped deletion
     reads_before=object_reads;
     assert(OnInit()==INIT_SUCCEEDED);
-    assert(object_reads==reads_before); // restoration is deferred to the timer
+    assert(object_reads==reads_before); // drawing is deferred to the timer
     Stop(REASON_REMOVE);
     assert(objects.size()==1000);
     Reset();
@@ -319,42 +285,19 @@ void CheckLightInitAndDeferredLayout()
     assert(TableLayoutReady() && Display()=="100.10000");
     Stop(REASON_REMOVE);
 }
-void CheckNonblockingHandoffAndAudit()
+void CheckRefreshAudit()
 {
     Reset(); assert(Start()==INIT_SUCCEEDED); Tick();
-    string prefix=Prefix, value=Display();
-    for(int i=0;i<4;++i)
-    {
-        int reads=object_reads, writes=object_writes, deletes=delete_calls, paints=redraws;
-        OnDeinit(REASON_CHARTCHANGE); // deliberately do not flush chart commands yet
-        assert(object_reads==reads && object_writes==writes && delete_calls==deletes && redraws==paints);
-        assert(delete_all_calls==0 && GlobalVariableGet(LeaseKey(prefix))==1);
-        _Period=i%2 ? PERIOD_M15 : PERIOD_H4;
-        assert(OnInit()==INIT_SUCCEEDED && object_reads==reads && object_writes==writes && Prefix.empty());
-        assert(Calculate(40,0)==40); // plotting does not wait for table restoration
-        Tick(); assert(Prefix==prefix && Display()==value && GlobalVariableGet(LeaseKey(prefix))==0);
-        assert(temporary_globals.size()==1);
-    }
-    // Multiple chart changes before the first timer preserve the released checkpoint.
-    Stop(REASON_CHARTCHANGE);
-    assert(OnInit()==INIT_SUCCEEDED); Stop(REASON_CHARTCHANGE);
-    assert(OnInit()==INIT_SUCCEEDED); Stop(REASON_CHARTCHANGE);
-    assert(Start()==INIT_SUCCEEDED && Prefix==prefix);
-    // Retry a rejected claim without deleting the last visible valid table.
-    Stop(REASON_CHARTCHANGE); assert(OnInit()==INIT_SUCCEEDED);
-    reject_claims=true; Tick();
-    assert(RestorePending && Prefix.empty() && ObjectFind(0,prefix+"State")>=0);
-    reject_claims=false; Tick(); assert(Prefix==prefix && Display()==value);
-    // An accepted write can be lost; ordinary refresh stays cheap until the audit.
+    string value=Display();
     histories[PERIOD_M15].back().close=108;
     drop_next_write=true; Tick(); assert(Display()==value && LastValidText[2]=="100.40000");
     int reads=object_reads;
     Tick(1); assert(object_reads==reads);
     assert(Display()==value);
     Tick(4); assert(Display()=="100.40000");
-    Stop(REASON_REMOVE);
-    assert(objects.empty() && temporary_globals.empty() && delete_all_calls==0);
-    std::puts("Performance contracts passed: zero graphical reads in init/ordinary refresh, zero graphical calls in TF deinit.");
+    objects["OtherDrawing"].number[OBJPROP_TYPE]=OBJ_RECTANGLE_LABEL;
+    OnDeinit(REASON_REMOVE);
+    assert(objects.size()==1 && objects.count("OtherDrawing") && temporary_globals.empty());
 }
 void CheckNativeMiddleHandles()
 {
@@ -433,8 +376,8 @@ void CheckPlotBuffers()
 int main()
 {
     CheckSignals(); CheckLiveTable(); CheckPrices(); CheckQueuedCommands();
-    CheckReload(); CheckCandidatesAndValidation(); CheckMultipleInstances();
+    CheckReload(); CheckMultipleInstances(); CheckLegacyCleanup();
     CheckSelectionAndFailures(); CheckPlotBuffers(); CheckLightInitAndDeferredLayout();
-    CheckNonblockingHandoffAndAudit(); CheckNativeMiddleHandles(); CheckNativeReadFailures();
+    CheckRefreshAudit(); CheckNativeMiddleHandles(); CheckNativeReadFailures();
     std::puts("BollingerTable full-source native-handle, lifecycle, async objects, consistency, cache and buffer checks passed.");
 }

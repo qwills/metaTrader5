@@ -1,8 +1,7 @@
-# BollingerTable 2.01
+# BollingerTable 3.00
 
 Indikator MT5 dengan tiga garis Bollinger Bands pada chart dan tabel middle BB
-multi-timeframe. Versi 2.00 memisahkan lifecycle, data native, dan tampilan tabel;
-SMA tabel tidak lagi dihitung manual.
+multi-timeframe. Garis dan nilai middle memakai handle indikator native MT5.
 
 Default BB: **periode 20**, **deviasi 2**, **shift 0**, **Close**. Warna garis dapat
 dipilih: upper Red, middle DodgerBlue, lower Green. Default tabel di **X=20, Y=125**
@@ -49,67 +48,37 @@ Pembandingan memakai angka mentah dengan toleransi relatif delapan machine epsil
 untuk menetralkan galat native MA di tingkat bit terakhir, tanpa pembulatan ke digit
 simbol. Nilai tampilan mengikuti `_Digits`.
 
-## Lifecycle, cache dan pemulihan
+## Siklus hidup tabel
 
 `BollingerTable.mq5` mengatur input, init/deinit, timer dan buffer gambar.
-`BollingerData.mqh` memiliki seluruh handle native dan pemeriksaan data.
-`BollingerSignal.mqh` mengklasifikasikan sinyal. `BollingerTableView.mqh` mengurus
-objek, cache tampilan dan pemulihan saat reload.
+`BollingerData.mqh` mengelola handle native, `BollingerSignal.mqh` menentukan warna
+sinyal, dan `BollingerTableView.mqh` mengelola tabel.
 
-Init hanya menyiapkan buffer/handle chart dan timer, tanpa panggilan objek grafis
-atau histori tabel. Tabel baru dibuat pada timer pertama, sekitar satu detik setelah
-init. Kegagalan GUI atau satu handle SMA tidak menonaktifkan garis BB. Pembuatan
-SMA yang gagal dicoba lagi paling sering setiap lima detik, dengan log kegagalan awal.
-Data yang belum siap dicoba lagi setiap refresh tanpa membuat ulang handle valid.
+Timer pertama membangun tabel, biasanya sekitar satu detik setelah init. Saat
+timeframe berubah atau indikator dilepas, instance lama menghapus objek dengan
+prefiksnya sendiri. Timer pertama pada timeframe baru membangun tabel baru dengan
+prefiks berbeda. Nilai awal menampilkan `Loading...` hingga pembacaan berhasil.
+Saat mulai, indikator juga membersihkan salinan tabel dari chart lain dan objek
+lama yang penanda kepemilikannya sudah hilang. Tabel lama dengan penanda yang
+masih tercatat dipertahankan karena bisa dimiliki indikator lain.
 
-`Loading...` hanya untuk baris tanpa cache valid. Jika pembaruan gagal, nilai dan
-warna valid terakhir dipertahankan. Sesudah minimal **3 detik** sejak pembaruan sukses,
-nilai mendapat ` *`; tooltip menunjukkan waktu pembaruan lokal dan Live/Waiting.
-Tanda hilang setelah pembacaan kembali berhasil. Koneksi terputus dianggap menunggu data.
+Nilai dan warna sukses terakhir hanya tersimpan di memori instance. Jika
+pembacaan gagal, nilai tersebut dipertahankan dan ditandai ` *` setelah tiga
+detik. Tooltip menampilkan waktu pembaruan lokal dan status data. Ketika nilai
+dan warna tetap, timestamp tooltip diperbarui paling sering setiap lima detik.
+Garis Bollinger Bands tetap tersedia jika sumber data tabel atau GUI belum siap.
 
-Saat timeframe berubah, tabel/checkpoint dipertahankan. Deinit tidak memanggil
-API objek chart, menghapus objek, membaca getter atau memaksa redraw. Satu terminal
-global sementara per instance menyimpan status kepemilikan (tidak ditulis ke disk).
-Timer instance berikutnya mengklaim tabel melalui compare-and-set dan memvalidasi
-cache numerik, warna, timestamp, simbol serta pengaturan; handle integer lama tidak
-pernah dipakai ulang. Beberapa perpindahan sebelum timer tetap mempertahankan cache.
-Jika simbol berubah, cache simbol lama dibuang pada timer pertama.
-
-Cache numerik terpisah dari teks yang terlihat. Kandidat rusak dibuang dan pencarian
-berlanjut. Klaim yang sementara gagal dicoba lagi tanpa menghapus tabel lama. Schema
-cache 1.08 tetap didukung karena periode/harga/arti nilai middle tidak berubah.
-
-## Tampilan dan efisiensi
-
-Refresh biasa membandingkan teks/warna dengan cache perintah, sehingga tidak perlu
-getter/find/scan objek. Perubahan dikirim berkelompok; tooltip/cache saja tidak memaksa
-redraw. Jika nilai dan warna tetap, timestamp tooltip dan checkpoint diperbarui
-paling sering setiap **5 detik** selama data tersedia. Saat data mulai gagal dibaca,
-tooltip dan checkpoint memakai waktu sukses terakhir. Tanda stale tetap memakai
-waktu sukses terakhir di memori; sesudah reload, usia awal mengikuti checkpoint
-terakhir yang tersimpan. Layout tabel yang dipulihkan diperiksa pada timer pertama.
-Audit setiap **5 detik** memeriksa properti aktual dan memulihkan objek hilang,
-tipe salah atau perintah yang diterima tetapi gagal dieksekusi. Pemulihan ini bisa
-menunggu audit berikutnya. Layout yang baru dibangun diperiksa pada timer selanjutnya.
-Pembersihan memakai `ObjectDelete()` asynchronous untuk nama milik instance, tanpa
-`ObjectsDeleteAll()`. Objek lain di chart tidak dihapus.
-
-Dua candle dibaca sebelum dan sesudah middle: default empat TF menyalin total
-**16 struktur candle dan 8 nilai middle per refresh**, tanpa loop SMA manual. Native
-SMA tetap memakai CPU/memori terminal dan handle dibangun kembali saat reload; ini
-penyederhanaan kode, bukan jaminan lebih cepat daripada 1.08. Peningkatan performa
-harus dibuktikan lewat pengujian A/B Windows. MT5 tetap boleh melakukan repaint chart.
-
-Experts/Journal mencatat `BollingerTable 2.01: initialized` saat init berhasil.
-Kegagalan init mencatat tahap dan error terminal. Perbaikan GUI yang belum selesai
-dicatat paling sering sekali setiap 30 detik sambil dicoba ulang.
+Refresh satu detik mengirim perubahan teks, warna, dan tooltip yang diperlukan.
+Audit lima detik memeriksa objek tabel yang hilang dan perubahan yang gagal
+diterapkan. Build tabel diperiksa pada timer berikutnya. Log Experts mencatat
+inisialisasi versi 3.00 dan jumlah objek yang dihapus saat deinit.
 
 ## Instalasi dan validasi
 
 1. MT5: **File > Open Data Folder**.
 2. Salin **seluruh folder BollingerTable** ke `MQL5/Indicators/`, termasuk keempat
    file source: `BollingerTable.mq5`, `BollingerData.mqh`, `BollingerSignal.mqh`,
-   dan `BollingerTableView.mqh`. Dua header tambahan wajib ada di folder yang sama.
+   dan `BollingerTableView.mqh`. Ketiga header berada di folder yang sama.
 3. Buka `BollingerTable.mq5` di MetaEditor, tekan **F7**.
 4. Tambahkan melalui Navigator. Instance lama bisa mempertahankan Inputs lama;
    gunakan Reset bila ingin kembali ke default.
@@ -119,7 +88,8 @@ mengompilasi seluruh source/header melalui adapter C++ dan antrean chart simulas
 Tes mencakup lazy SMA/reuse handle chart, tujuh applied price, retry creation,
 release tepat sekali, warm-up, salinan parsial, nilai tidak valid, perubahan candle
 saat sampling, klasifikasi cross/toleransi numerik, init failure, salinan buffer
-penuh/inkremental/reset, serta seluruh regresi cache/layout/lifecycle 1.08.
+penuh/inkremental/reset, serta penghapusan tabel saat pindah timeframe, isolasi beberapa instance,
+pembersihan objek yatim dan perbaikan layout.
 
 Adapter bukan compiler MQL5 dan tidak membuktikan rendering, jadwal perhitungan,
 latensi atau kalkulasi native di build terminal pengguna. **F7 dan uji GUI Windows
